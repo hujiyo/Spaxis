@@ -259,7 +259,6 @@ class SpaxisManager extends ChangeNotifier {
   List<SpaxisEvent> getVisibleEvents() {
     return _events
         .where((event) =>
-            event.minZoomLevel <= _zoomLevel &&
             (event.endTime == null
                 ? event.startTime
                         .isAfter(_viewportStart.subtract(Duration(days: 1))) &&
@@ -369,34 +368,46 @@ class _SpaxisHomePageState extends State<SpaxisHomePage> {
 
   @override
   Widget build(BuildContext context) {
+    // 统一背景色
+    const bgColor = Color(0xFFF5F5F5); // 与设置页、用户页一致的浅灰色
     return Scaffold(
+      backgroundColor: bgColor,
       body: IndexedStack(
         index: _selectedTab,
         children: [
           // spaxis 时间轴界面
-          Column(
-            children: [
-              _buildInfoPanel(),
-              Expanded(
-                child: AnimatedBuilder(
-                  animation: _manager,
-                  builder: (context, child) {
-                    return TimelineCanvas(
-                      manager: _manager,
-                      isEditMode: _isEditMode,
-                      onEventTap: _showEventDetails,
-                      onLongPress: _showContextMenu,
-                      trackCount: _trackCount,
-                    );
-                  },
+          Container(
+            color: bgColor,
+            child: Column(
+              children: [
+                _buildInfoPanel(),
+                Expanded(
+                  child: AnimatedBuilder(
+                    animation: _manager,
+                    builder: (context, child) {
+                      return TimelineCanvas(
+                        manager: _manager,
+                        isEditMode: _isEditMode,
+                        onEventTap: _showEventDetails,
+                        onLongPress: _showContextMenu,
+                        trackCount: _trackCount,
+                      );
+                    },
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           // set 设置界面
-          _buildSettingsPage(),
+          Container(
+            color: bgColor,
+            child: _buildSettingsPage(),
+          ),
           // user 空白界面
-          Center(child: Text('')),
+          Container(
+            color: bgColor,
+            child: Center(child: Text('')),
+          ),
         ],
       ),
       bottomNavigationBar: BottomNavigationBar(
@@ -521,6 +532,13 @@ class _SpaxisHomePageState extends State<SpaxisHomePage> {
   }
 }
 
+// 命中事件结构体，供点击判定用
+class _HitEvent {
+  final SpaxisEvent event;
+  final double alpha;
+  _HitEvent(this.event, this.alpha);
+}
+
 class TimelineCanvas extends StatefulWidget {
   final SpaxisManager manager;
   final bool isEditMode;
@@ -582,9 +600,9 @@ class _TimelineCanvasState extends State<TimelineCanvas> {
           }
         }
       },
-      onTap: () {
-        // 点击事件处理
-        _handleTap(context.size!);
+      onTapDown: (details) {
+        // 使用真实点击位置
+        _handleTap(details.localPosition, context.size!);
       },
       onLongPressStart: (details) {
         widget.onLongPress(details.localPosition);
@@ -602,47 +620,92 @@ class _TimelineCanvasState extends State<TimelineCanvas> {
     );
   }
 
-  void _handleTap(Size size) {
-    // 获取点击位置的 x 坐标（这里假设点击点为画布中心）
-    final tapX = size.width / 2;
-    final tapY = size.height / 2;
+  void _handleTap(Offset position, Size size) {
+    final tapOffset = position;
     final visibleEvents = widget.manager.getVisibleEvents();
-    // 轨道分配算法与绘制一致
     final trackAssignments = TimelinePainter(
+      manager: widget.manager,
+      isEditMode: widget.isEditMode,
+      onEventTap: widget.onEventTap,
+      trackCount: widget.trackCount, // 修正：传递正确的轨道数
+    )._assignEventTracks(visibleEvents, size.width);
+
+    // 收集所有命中的事件及其alpha
+    final List<_HitEvent> hitEvents = [];
+    for (final event in visibleEvents) {
+      if (event.endTime != null) {
+        // 时间段事件，原有逻辑
+        final track = trackAssignments[event.id] ?? 0;
+        final startX = widget.manager.timeToX(event.startTime, size.width);
+        final endX = widget.manager.timeToX(event.endTime!, size.width);
+        final trackHeight = TimelineCanvasStateHelper.calcTrackHeight(size.height, widget.trackCount);
+        final y = TimelineCanvasStateHelper.calcTrackY(size.height, track, widget.trackCount);
+        if (y < -90000) continue; // 不可见
+        final rect = Rect.fromLTRB(
+          startX,
+          y,
+          endX,
+          y + trackHeight,
+        );
+        if (rect.contains(tapOffset)) {
+          final alpha = TimelinePainter(
             manager: widget.manager,
             isEditMode: widget.isEditMode,
-            onEventTap: widget.onEventTap)
-        ._assignEventTracks(visibleEvents, size.width);
-    for (final event in visibleEvents) {
-      final track = trackAssignments[event.id] ?? 0;
-      // 轨道高度和位置算法与绘制一致
-      final startX = widget.manager.timeToX(event.startTime, size.width);
-      final endX = event.endTime != null
-          ? widget.manager.timeToX(event.endTime!, size.width)
-          : startX + math.max(20, 80 * widget.manager.zoomLevel);
-      final trackHeight = math.max(
-          25.0, 35.0 * math.sqrt(widget.manager.zoomLevel).clamp(0.5, 2.0));
-      final trackSpacing = trackHeight + 5;
-      final isUpperTrack = track % 2 == 0;
-      final trackLevel = track ~/ 2;
-      final centerY = size.height / 2;
-      final y = isUpperTrack
-          ? centerY - 50 - (trackLevel * trackSpacing)
-          : centerY + 50 + (trackLevel * trackSpacing);
-      final rect = Rect.fromLTRB(
-        startX,
-        y,
-        endX,
-        y + trackHeight,
-      );
-      // 判断点击点是否在事件区域内
-      if (rect.contains(Offset(tapX, tapY))) {
-        widget.onEventTap(event);
-        return;
+            onEventTap: widget.onEventTap,
+            trackCount: widget.trackCount,
+          )._calculateEventAlpha(event, size);
+          hitEvents.add(_HitEvent(event, alpha));
+        }
+      } else {
+        // 时间点事件，判定圆点
+        final x = widget.manager.timeToX(event.startTime, size.width);
+        final centerY = size.height / 2;
+        final distanceFromAxis = 60.0;
+        final dotY = centerY + distanceFromAxis + size.height / 30 / 2 + 2;
+        final diameter = size.height / 30;
+        final dotRect = Rect.fromCircle(center: Offset(x, dotY), radius: diameter / 2 + 6); // 适当扩大判定
+        if (dotRect.contains(tapOffset)) {
+          hitEvents.add(_HitEvent(event, 1.0));
+        }
       }
     }
-    // 未命中任何事件，清除选中
+    // 选出alpha最大的事件
+    if (hitEvents.isNotEmpty) {
+      hitEvents.sort((a, b) => b.alpha.compareTo(a.alpha));
+      widget.onEventTap(hitEvents.first.event);
+      return;
+    }
     widget.manager.selectEvent(null);
+  }
+}
+
+// TimelineCanvasStateHelper 用于静态方法复用
+class TimelineCanvasStateHelper {
+  static double calcTrackHeight(double canvasHeight, int trackCount) {
+    final trackCountForHeight = trackCount.clamp(1, 5);
+    switch (trackCountForHeight) {
+      case 1:
+        return canvasHeight / 10;
+      case 2:
+        return canvasHeight / 11;
+      case 3:
+        return canvasHeight / 12;
+      case 4:
+        return canvasHeight / 13;
+      case 5:
+        return canvasHeight / 14;
+      default:
+        return canvasHeight / 10;
+    }
+  }
+  static double calcTrackY(double canvasHeight, int track, int trackCount) {
+    final trackHeight = calcTrackHeight(canvasHeight, trackCount);
+    final trackSpacing = trackHeight + 5;
+    final maxVisibleTracks = ((canvasHeight * 0.6) / trackSpacing).floor();
+    if (track >= maxVisibleTracks) return -99999;
+    final centerY = canvasHeight / 2;
+    final distanceFromAxis = 50.0;
+    return centerY - distanceFromAxis - trackHeight - (track * trackSpacing);
   }
 }
 
@@ -955,17 +1018,8 @@ class TimelinePainter extends CustomPainter {
 
   Duration _calculateOptimalInterval(
       Duration baseInterval, double canvasWidth, double density) {
-    final viewportDuration =
-        manager.viewportEnd.difference(manager.viewportStart);
-    final targetTickCount = ((canvasWidth / 100) * density).clamp(4.0, 20.0);
-
-    final optimalInterval = viewportDuration.inMilliseconds / targetTickCount;
-    final baseMs = baseInterval.inMilliseconds;
-
-    // 找到最接近的合理倍数
-    final multiplier = math.max(1, (optimalInterval / baseMs).round());
-
-    return Duration(milliseconds: baseMs * multiplier);
+    // 只允许标准单位，不允许倍数
+    return baseInterval;
   }
 
   DateTime _alignTimeToInterval(
@@ -1202,33 +1256,33 @@ class TimelinePainter extends CustomPainter {
 
   // 新增：统一的事件透明度计算
   double _calculateEventAlpha(SpaxisEvent event, Size size) {
-    // 1. 基于事件最小缩放级别的透明度
-    final zoomRatio = manager.zoomLevel / event.minZoomLevel;
-    double zoomAlpha = 1.0;
-    if (zoomRatio < 0.5) {
-      // 当缩放级别低于事件最小要求的50%时，完全透明
-      return 0.0;
-    } else if (zoomRatio < 1.0) {
-      // 在50%-100%最小缩放级别之间渐变显示
-      zoomAlpha = (zoomRatio - 0.5) * 2;
-    } else if (zoomRatio > 5.0) {
-      // 当缩放级别超过最小要求的5倍时，开始淡出
-      zoomAlpha = math.max(0.3, 1.0 - (zoomRatio - 5.0) * 0.1);
+    final startX = manager.timeToX(event.startTime, size.width);
+    final endX = event.endTime != null
+        ? manager.timeToX(event.endTime!, size.width)
+        : startX + math.max(20, 80 * manager.zoomLevel);
+    final width = (endX - startX).abs();
+    final ratio = width / size.width;
+    const minRatio = 0.2;
+    const maxRatio = 1.0;
+    const centerRatio = 1.0 / 3.0;
+    const minAlpha = 0.7;
+    const maxAlpha = 1.0;
+    double alpha;
+    if (ratio < minRatio) {
+      // 区间左侧骤降，线性外推，斜率大
+      alpha = minAlpha - (minRatio - ratio) * 3.0; // 0.2外每减少0.01，alpha降0.04
+    } else if (ratio > maxRatio) {
+      // 区间右侧骤降，线性外推，斜率大
+      alpha = minAlpha - (ratio - maxRatio) * 2.5;
+    } else if (ratio < centerRatio) {
+      // 左半区间线性递增
+      alpha = minAlpha + (maxAlpha - minAlpha) * (ratio - minRatio) / (centerRatio - minRatio);
+    } else {
+      // 右半区间线性递减
+      alpha = maxAlpha - (maxAlpha - minAlpha) * (ratio - centerRatio) / (maxRatio - centerRatio);
     }
-    // 2. 基于与视口中心距离的透明度
-    final viewportCenterTime = manager.xToTime(size.width / 2, size.width);
-    final eventCenterTime = event.endTime != null
-        ? event.startTime.add(event.endTime!.difference(event.startTime) ~/ 2)
-        : event.startTime;
-    final distanceMs = (eventCenterTime.millisecondsSinceEpoch -
-                       viewportCenterTime.millisecondsSinceEpoch).abs();
-    final viewportDurationMs = manager.viewportDurationMs;
-    // 距离视口中心超过视口宽度60%的事件开始淡出
-    final distanceAlpha = math.max(0.0, 1.0 - (distanceMs / (viewportDurationMs * 0.6)));
-    // 3. 基于事件类型的透明度系数
-    final typeAlpha = event.endTime == null ? 0.9 : 1.0; // 时间点事件稍微降低可见性
-    // 组合所有透明度因素
-    return (zoomAlpha * distanceAlpha * typeAlpha).clamp(0.0, 1.0);
+    if (alpha < 0.01) return 0.0;
+    return alpha.clamp(0.0, 1.0);
   }
 
   // 新增：绘制时间点事件为圆点
@@ -1238,9 +1292,8 @@ class TimelinePainter extends CustomPainter {
     final distanceFromAxis = 60.0;
     final dotY = centerY + distanceFromAxis + size.height / 30 / 2 + 2;
     final diameter = size.height / 30;
-    // 计算基于缩放级别的透明度
-    final double alpha = _calculateEventAlpha(event, size);
-    if (alpha < 0.01) return; // 完全透明则不绘制
+    // 时间点事件始终完全显示，不参与模糊机制
+    final double alpha = 1.0;
     final paint = Paint()
       ..color = event.color.withOpacity(alpha * 0.85)
       ..style = PaintingStyle.fill;
@@ -1253,7 +1306,7 @@ class TimelinePainter extends CustomPainter {
     // 基于缩放级别和距离动态显示标题
     if (manager.zoomLevel > 5 && alpha > 0.6) {
       final textStyle = TextStyle(
-        color: _getContrastColor(event.color).withOpacity(alpha),
+        color: Color(0xFF8B4513).withOpacity(alpha), // 棕色字体
         fontSize: 10,
         fontWeight: FontWeight.w600,
         shadows: [Shadow(color: Colors.black26, blurRadius: 1)],
