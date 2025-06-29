@@ -1200,26 +1200,60 @@ class TimelinePainter extends CustomPainter {
     }
   }
 
+  // 新增：统一的事件透明度计算
+  double _calculateEventAlpha(SpaxisEvent event, Size size) {
+    // 1. 基于事件最小缩放级别的透明度
+    final zoomRatio = manager.zoomLevel / event.minZoomLevel;
+    double zoomAlpha = 1.0;
+    if (zoomRatio < 0.5) {
+      // 当缩放级别低于事件最小要求的50%时，完全透明
+      return 0.0;
+    } else if (zoomRatio < 1.0) {
+      // 在50%-100%最小缩放级别之间渐变显示
+      zoomAlpha = (zoomRatio - 0.5) * 2;
+    } else if (zoomRatio > 5.0) {
+      // 当缩放级别超过最小要求的5倍时，开始淡出
+      zoomAlpha = math.max(0.3, 1.0 - (zoomRatio - 5.0) * 0.1);
+    }
+    // 2. 基于与视口中心距离的透明度
+    final viewportCenterTime = manager.xToTime(size.width / 2, size.width);
+    final eventCenterTime = event.endTime != null
+        ? event.startTime.add(event.endTime!.difference(event.startTime) ~/ 2)
+        : event.startTime;
+    final distanceMs = (eventCenterTime.millisecondsSinceEpoch -
+                       viewportCenterTime.millisecondsSinceEpoch).abs();
+    final viewportDurationMs = manager.viewportDurationMs;
+    // 距离视口中心超过视口宽度60%的事件开始淡出
+    final distanceAlpha = math.max(0.0, 1.0 - (distanceMs / (viewportDurationMs * 0.6)));
+    // 3. 基于事件类型的透明度系数
+    final typeAlpha = event.endTime == null ? 0.9 : 1.0; // 时间点事件稍微降低可见性
+    // 组合所有透明度因素
+    return (zoomAlpha * distanceAlpha * typeAlpha).clamp(0.0, 1.0);
+  }
+
   // 新增：绘制时间点事件为圆点
   void _drawPointEvent(Canvas canvas, Size size, SpaxisEvent event) {
     final x = manager.timeToX(event.startTime, size.width);
     final centerY = size.height / 2;
     final distanceFromAxis = 60.0;
-    final dotY = centerY + distanceFromAxis + size.height / 30 / 2 + 2; // 圆点下方，略微留白
+    final dotY = centerY + distanceFromAxis + size.height / 30 / 2 + 2;
     final diameter = size.height / 30;
+    // 计算基于缩放级别的透明度
+    final double alpha = _calculateEventAlpha(event, size);
+    if (alpha < 0.01) return; // 完全透明则不绘制
     final paint = Paint()
-      ..color = event.color.withOpacity(0.85)
+      ..color = event.color.withOpacity(alpha * 0.85)
       ..style = PaintingStyle.fill;
     final strokePaint = Paint()
-      ..color = event.color.withOpacity(1.0)
+      ..color = event.color.withOpacity(alpha * 1.0)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.0;
     canvas.drawCircle(Offset(x, dotY), diameter / 2, paint);
     canvas.drawCircle(Offset(x, dotY), diameter / 2, strokePaint);
-    // 可选：高缩放时显示标题
-    if (manager.zoomLevel > 5) {
+    // 基于缩放级别和距离动态显示标题
+    if (manager.zoomLevel > 5 && alpha > 0.6) {
       final textStyle = TextStyle(
-        color: _getContrastColor(event.color),
+        color: _getContrastColor(event.color).withOpacity(alpha),
         fontSize: 10,
         fontWeight: FontWeight.w600,
         shadows: [Shadow(color: Colors.black26, blurRadius: 1)],
@@ -1239,11 +1273,13 @@ class TimelinePainter extends CustomPainter {
 
   // 改进的事件绘制方法
   void _drawEvent(Canvas canvas, Size size, SpaxisEvent event, int track) {
+    // 计算事件透明度
+    final double alpha = _calculateEventAlpha(event, size);
+    if (alpha < 0.01) return; // 完全透明则不绘制
     final startX = manager.timeToX(event.startTime, size.width);
     final endX = event.endTime != null
         ? manager.timeToX(event.endTime!, size.width)
         : startX + math.max(20, 80 * manager.zoomLevel);
-
     // 动态轨道高度和位置（只和轨道数有关）
     final trackCountForHeight = trackCount.clamp(1, 5); // 1-5
     double trackHeight;
@@ -1268,159 +1304,121 @@ class TimelinePainter extends CustomPainter {
     }
     final trackSpacing = trackHeight + 5;
     final maxVisibleTracks = ((size.height * 0.6) / trackSpacing).floor();
-
-    // 所有事件都放在轴上方
-    final trackLevel = track; // 只用track，不分上下
-    if (trackLevel >= maxVisibleTracks) return; // 超出可见范围
-
+    final trackLevel = track;
+    if (trackLevel >= maxVisibleTracks) return;
     final centerY = size.height / 2;
-    // 方框下边与轴隔一段距离（如50px）对齐
     final distanceFromAxis = 50.0;
-    final y =
-        centerY - distanceFromAxis - trackHeight - (trackLevel * trackSpacing);
-
-    // 计算事件与视口中心的距离，决定透明度
+    final y = centerY - distanceFromAxis - trackHeight - (trackLevel * trackSpacing);
     final viewportCenterTime = manager.xToTime(size.width / 2, size.width);
     final eventCenterTime = event.endTime != null
         ? event.startTime.add(event.endTime!.difference(event.startTime) ~/ 2)
         : event.startTime;
     final distanceMs = (eventCenterTime.millisecondsSinceEpoch - viewportCenterTime.millisecondsSinceEpoch).abs();
     final viewportDurationMs = manager.viewportDurationMs;
-    // 以视口跨度的0.5倍为阈值，超过则完全透明
     final fadeThreshold = (viewportDurationMs * 0.5).toInt();
     double distanceAlpha = 1.0;
     if (distanceMs >= fadeThreshold) {
       distanceAlpha = 0.0;
     } else {
-      // 距离越远越透明，线性递减
       distanceAlpha = 1.0 - (distanceMs / fadeThreshold);
       distanceAlpha = distanceAlpha.clamp(0.0, 1.0);
     }
-
-    // 动态透明度和颜色强度（只和缩放有关，跨度越大在大缩放下越透明）
-    double alpha = 1.0;
-    if (event.endTime != null) {
-      final eventSpanMs = event.endTime!.millisecondsSinceEpoch - event.startTime.millisecondsSinceEpoch;
-      final idealZoomLevel = eventSpanMs / 2e7;
-      final ratio = manager.zoomLevel / idealZoomLevel;
-      if (ratio >= 0.5 && ratio <= 2.0) {
-        alpha = 1.0;
-      } else {
-        final edge = ratio < 0.5 ? 0.5 : 2.0;
-        final match = (math.log(ratio / edge)).abs();
-        alpha = math.exp(-match * match / 0.7);
-        alpha = alpha.clamp(0.0, 1.0);
-      }
-    } else {
-      alpha = 1.0;
-    }
-    final eventColor = event.color.withOpacity(alpha);
-
+    final eventColor = event.color.withOpacity(alpha * 0.85);
     final paint = Paint()
       ..color = eventColor
       ..style = PaintingStyle.fill;
-
     final strokePaint = Paint()
       ..color = event.color.withOpacity(math.min(1.0, alpha + 0.2))
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.0; // 边框粗细为0
-
+      ..strokeWidth = 0.0;
     final leftBound = math.max(-50, startX);
     final rightBound = math.min(size.width + 50, endX);
-
     final rect = Rect.fromLTRB(
       leftBound.toDouble(),
       y,
       rightBound.toDouble(),
       y + trackHeight,
     );
-
     if (rect.right < 0 || rect.left > size.width) {
       return;
     }
-
     if (rightBound > leftBound && rightBound - leftBound > 5) {
       final cornerRadius =
           math.max(4.0, 8.0 * math.sqrt(manager.zoomLevel).clamp(0.5, 2.0));
       final rrect =
           RRect.fromRectAndRadius(rect, Radius.circular(cornerRadius));
-
       final shadowPaint = Paint()
         ..color = Colors.black.withOpacity(0.1 * alpha)
         ..maskFilter = MaskFilter.blur(BlurStyle.normal, 2);
-
       canvas.drawRRect(rrect.shift(Offset(2, 2)), shadowPaint);
       canvas.drawRRect(rrect, paint);
       canvas.drawRRect(rrect, strokePaint);
-
-      // 绘制事件标题，字体大小根据缩放级别调整
+      // 动态显示事件标题和描述
       final minWidthForText = 30;
       if (rect.width > minWidthForText) {
-        final fontSize =
-            math.max(9.0, 12.0 * math.sqrt(manager.zoomLevel).clamp(0.7, 1.5));
+        // 基于透明度和缩放级别调整字体大小
+        final fontSize = math.max(
+          9.0, 
+          12.0 * math.sqrt(manager.zoomLevel).clamp(0.7, 1.5) * alpha
+        );
         final textStyle = TextStyle(
-          color: _getContrastColor(eventColor),
+          color: _getContrastColor(eventColor).withOpacity(alpha),
           fontSize: fontSize,
           fontWeight: FontWeight.w600,
           shadows: [Shadow(color: Colors.black26, blurRadius: 1)],
         );
-        final textPainter = TextPainter(
-          text: TextSpan(text: event.title, style: textStyle),
-          textDirection: TextDirection.ltr,
-          maxLines: 1,
-          ellipsis: '...',
-        );
-        final maxTextWidth = rect.width - 12;
-        textPainter.layout(maxWidth: maxTextWidth);
-        final visibleLeft = math.max(rect.left, 0.0);
-        final visibleRight = math.min(rect.right, size.width);
-        final visibleWidth = visibleRight - visibleLeft;
-        double centerX;
-        if (visibleWidth >= textPainter.width + 8) {
-          centerX = (visibleLeft + visibleRight) / 2;
-        } else {
-          centerX = rect.left + rect.width / 2;
+        // 当事件框足够宽且透明度足够高时才显示标题
+        if (rect.width > 50 && alpha > 0.4) {
+          final textPainter = TextPainter(
+            text: TextSpan(text: event.title, style: textStyle),
+            textDirection: TextDirection.ltr,
+            maxLines: 1,
+            ellipsis: '...',
+          );
+          final maxTextWidth = rect.width - 12;
+          textPainter.layout(maxWidth: maxTextWidth);
+          final visibleLeft = math.max(rect.left, 0.0);
+          final visibleRight = math.min(rect.right, size.width);
+          final visibleWidth = visibleRight - visibleLeft;
+          double centerX;
+          if (visibleWidth >= textPainter.width + 8) {
+            centerX = (visibleLeft + visibleRight) / 2;
+          } else {
+            centerX = rect.left + rect.width / 2;
+          }
+          final textY = rect.top + (rect.height - textPainter.height) / 2;
+          textPainter.paint(
+            canvas,
+            Offset(centerX - textPainter.width / 2, textY),
+          );
         }
-        final textY = rect.top + (rect.height - textPainter.height) / 2;
-        textPainter.paint(
-          canvas,
-          Offset(centerX - textPainter.width / 2, textY),
-        );
-      }
-      if (manager.zoomLevel > 5 && rect.width > 60) {
-        _drawEventDetails(canvas, rect, event);
+        // 当缩放级别足够高且事件框足够大时才显示描述
+        if (manager.zoomLevel > 8 && rect.height > 40 && rect.width > 100 && alpha > 0.6) {
+          _drawEventDetails(canvas, rect, event, alpha);
+        }
       }
     }
   }
 
-// 获取对比色
-  Color _getContrastColor(Color backgroundColor) {
-    final luminance = backgroundColor.computeLuminance();
-    return luminance > 0.5 ? Colors.black87 : Colors.white;
-  }
-
-// 绘制事件详细信息
-  void _drawEventDetails(Canvas canvas, Rect rect, SpaxisEvent event) {
-    if (event.description.isNotEmpty && rect.height > 40) {
-      final detailStyle = TextStyle(
-        color: _getContrastColor(event.color).withOpacity(0.8),
-        fontSize: 9,
-        fontWeight: FontWeight.normal,
-      );
-
-      final detailPainter = TextPainter(
-        text: TextSpan(text: event.description, style: detailStyle),
-        textDirection: TextDirection.ltr,
-        maxLines: 2,
-        ellipsis: '...',
-      );
-
-      detailPainter.layout(maxWidth: rect.width - 12);
-      detailPainter.paint(
-        canvas,
-        Offset(rect.left + 6, rect.bottom - detailPainter.height - 4),
-      );
-    }
+  // 改进的事件详情绘制
+  void _drawEventDetails(Canvas canvas, Rect rect, SpaxisEvent event, double alpha) {
+    if (event.description.isEmpty) return;
+    final detailStyle = TextStyle(
+      color: _getContrastColor(event.color).withOpacity(alpha * 0.8),
+      fontSize: 9 * math.min(1.2, manager.zoomLevel / 10),
+      fontWeight: FontWeight.normal,
+    );
+    final detailPainter = TextPainter(
+      text: TextSpan(text: event.description, style: detailStyle),
+      textDirection: TextDirection.ltr,
+      maxLines: 2,
+      ellipsis: '...',
+    );
+    detailPainter.layout(maxWidth: rect.width - 12);
+    detailPainter.paint(
+      canvas,
+      Offset(rect.left + 6, rect.bottom - detailPainter.height - 4),
+    );
   }
 
   void _drawCurrentTimeIndicator(Canvas canvas, Size size) {
@@ -1486,6 +1484,12 @@ class TimelinePainter extends CustomPainter {
         Offset(x - textPainter.width / 2, 22),
       );
     }
+  }
+
+  // 获取对比色
+  Color _getContrastColor(Color backgroundColor) {
+    final luminance = backgroundColor.computeLuminance();
+    return luminance > 0.5 ? Colors.black87 : Colors.white;
   }
 
   @override
