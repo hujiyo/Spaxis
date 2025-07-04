@@ -13,7 +13,7 @@ class SpaxisApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: '事间轴 Spaxis',
+      title: '命迹',
       theme: ThemeData(
         primarySwatch: Colors.blue,
         visualDensity: VisualDensity.adaptivePlatformDensity,
@@ -83,6 +83,15 @@ class SpaxisManager extends ChangeNotifier {
   DateTime _viewportEnd = DateTime.now().add(Duration(days: 365));
   double _zoomLevel = 1.0;
   SpaxisEvent? _selectedEvent;
+
+  int _trackCount = 1;
+  int get trackCount => _trackCount;
+  set trackCount(int value) {
+    if (_trackCount != value) {
+      _trackCount = value.clamp(1, 5);
+      notifyListeners();
+    }
+  }
 
   List<SpaxisEvent> get events => _events;
   DateTime get viewportStart => _viewportStart;
@@ -234,6 +243,54 @@ class SpaxisManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  // 获取所有缩放档位（与TimeUnitConfig顺序一致）
+  List<TimeUnitConfig> get zoomLevels => TimeUnitConfig.configs;
+
+  // 获取当前缩放档位索引
+  int get currentZoomLevelIndex {
+    for (int i = 0; i < zoomLevels.length; i++) {
+      if (_zoomLevel >= zoomLevels[i].minZoomLevel && _zoomLevel <= zoomLevels[i].maxZoomLevel) {
+        return i;
+      }
+    }
+    // 超出范围时返回最接近的
+    if (_zoomLevel < zoomLevels.first.minZoomLevel) return 0;
+    return zoomLevels.length - 1;
+  }
+
+  // 切换到下一个缩放档位（放大）
+  void zoomInByLevel(double centerX, double canvasWidth) {
+    int idx = currentZoomLevelIndex;
+    if (idx <= 0) return; // 已是最大档
+    final next = zoomLevels[idx - 1];
+    _setZoomLevelByUnit(next, centerX, canvasWidth);
+  }
+
+  // 切换到上一个缩放档位（缩小）
+  void zoomOutByLevel(double centerX, double canvasWidth) {
+    int idx = currentZoomLevelIndex;
+    if (idx >= zoomLevels.length - 1) return; // 已是最小档
+    final next = zoomLevels[idx + 1];
+    _setZoomLevelByUnit(next, centerX, canvasWidth);
+  }
+
+  // 以视口中心为基准切换缩放级别
+  void _setZoomLevelByUnit(TimeUnitConfig unit, double centerX, double canvasWidth) {
+    final currentDuration = viewportDurationMs;
+    if (canvasWidth <= 0 || currentDuration <= 0) return;
+    // 以中心点为基准，调整视口
+    final centerRatio = centerX / canvasWidth;
+    final centerTime = _viewportStart.add(Duration(milliseconds: (currentDuration * centerRatio).round()));
+    final newDuration = unit.duration.inMilliseconds * 6; // 让每档大致显示6个单位
+    final halfNewDuration = (newDuration / 2).round();
+    final newStart = centerTime.subtract(Duration(milliseconds: halfNewDuration));
+    final newEnd = centerTime.add(Duration(milliseconds: halfNewDuration));
+    _viewportStart = newStart;
+    _viewportEnd = newEnd;
+    setZoomLevel((unit.minZoomLevel + unit.maxZoomLevel) / 2);
+    notifyListeners();
+  }
+
   // 将时间转换为画布坐标
   double timeToX(DateTime time, double canvasWidth) {
     if (canvasWidth <= 0) return 0;
@@ -346,6 +403,7 @@ class SpaxisManager extends ChangeNotifier {
     ];
     notifyListeners();
   }
+
 }
 
 class SpaxisHomePage extends StatefulWidget {
@@ -378,19 +436,88 @@ class _SpaxisHomePageState extends State<SpaxisHomePage> {
           // spaxis 时间轴界面
           Container(
             color: bgColor,
-            child: Column(
+            child: Stack(
               children: [
-                _buildInfoPanel(),
-                Expanded(
+                Column(
+                  children: [
+                    _buildInfoPanel(),
+                    Expanded(
+                      child: AnimatedBuilder(
+                        animation: _manager,
+                        builder: (context, child) {
+                          return TimelineCanvas(
+                            manager: _manager,
+                            isEditMode: _isEditMode,
+                            onEventTap: _showEventDetails,
+                            onLongPress: _showContextMenu,
+                            trackCount: _trackCount,
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                // 左下角日期上方一段距离的缩放按钮
+                Positioned(
+                  left: 24,
+                  bottom: 180, // 比缩放按钮更高，保证在其上方
                   child: AnimatedBuilder(
                     animation: _manager,
                     builder: (context, child) {
-                      return TimelineCanvas(
-                        manager: _manager,
-                        isEditMode: _isEditMode,
-                        onEventTap: _showEventDetails,
-                        onLongPress: _showContextMenu,
-                        trackCount: _trackCount,
+                      return Column(
+                        children: [
+                          _ZoomButton(
+                            icon: Icons.access_time,
+                            onTap: () {
+                              final now = DateTime.now();
+                              // 以当前时间为中心，跨度6小时（时级）
+                              final start = now.subtract(Duration(hours: 3));
+                              final end = now.add(Duration(hours: 3));
+                              _manager.setViewport(start, end);
+                              // 设置缩放级别为“时级”
+                              // 查找时级缩放区间
+                              final hourConfig = TimeUnitConfig.configs.firstWhere((c) => c.unit == TimeUnit.hour);
+                              _manager.setZoomLevel((hourConfig.minZoomLevel + hourConfig.maxZoomLevel) / 2);
+                            },
+                          ),
+                          SizedBox(height: 18),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+                // 左下角日期上方一段距离的缩放按钮
+                Positioned(
+                  left: 24,
+                  bottom: 100, // 距离底部100像素，保证在日期上方
+                  child: AnimatedBuilder(
+                    animation: _manager,
+                    builder: (context, child) {
+                      final idx = _manager.currentZoomLevelIndex;
+                      return Column(
+                        children: [
+                          _ZoomButton(
+                            icon: Icons.add,
+                            onTap: idx > 0
+                                ? () {
+                                    final RenderBox? box = context.findRenderObject() as RenderBox?;
+                                    final width = box?.size.width ?? MediaQuery.of(context).size.width;
+                                    _manager.zoomInByLevel(width / 2, width);
+                                  }
+                                : null,
+                          ),
+                          SizedBox(height: 12),
+                          _ZoomButton(
+                            icon: Icons.remove,
+                            onTap: idx < _manager.zoomLevels.length - 1
+                                ? () {
+                                    final RenderBox? box = context.findRenderObject() as RenderBox?;
+                                    final width = box?.size.width ?? MediaQuery.of(context).size.width;
+                                    _manager.zoomOutByLevel(width / 2, width);
+                                  }
+                                : null,
+                          ),
+                        ],
                       );
                     },
                   ),
@@ -560,10 +687,26 @@ class TimelineCanvas extends StatefulWidget {
 }
 
 // 改进的手势处理，在TimelineCanvas中替换现有的手势检测
-class _TimelineCanvasState extends State<TimelineCanvas> {
+class _TimelineCanvasState extends State<TimelineCanvas> with SingleTickerProviderStateMixin {
   double _lastPanX = 0;
   double _lastScale = 1.0;
   bool _isPanning = false;
+
+  AnimationController? _inertiaController;
+  Animation<double>? _inertiaAnimation;
+  double _lastInertiaValue = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _inertiaController = AnimationController(vsync: this);
+  }
+
+  @override
+  void dispose() {
+    _inertiaController?.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -572,36 +715,41 @@ class _TimelineCanvasState extends State<TimelineCanvas> {
         _lastScale = 1.0;
         _lastPanX = details.localFocalPoint.dx;
         _isPanning = false;
+        _inertiaController?.stop(); // 立即停止动画，防止冲突
+        // _lastPanViewport = 0.0;
+        _lastInertiaValue = 0.0; // 保证惯性动画起点归零
       },
       onScaleUpdate: (details) {
-        // 缩放处理 - 以屏幕中心为基准
         if ((details.scale - _lastScale).abs() > 0.01) {
           final scaleFactor = details.scale / _lastScale;
-          // 使用屏幕中心作为缩放基准点
           widget.manager.zoomViewport(
             scaleFactor,
-            context.size!.width / 2, // 固定为屏幕中心
+            context.size!.width / 2,
             context.size!.width,
           );
           _lastScale = details.scale;
           _isPanning = false;
         }
-
-        // 平移处理 - 只在非缩放状态下进行
         if (!_isPanning && details.scale == 1.0) {
           _isPanning = true;
         }
-
         if (_isPanning && details.scale == 1.0) {
           final deltaX = _lastPanX - details.localFocalPoint.dx;
           if (deltaX.abs() > 1.0) {
             widget.manager.panViewport(deltaX, context.size!.width);
             _lastPanX = details.localFocalPoint.dx;
+            // _lastPanViewport = deltaX; // 记录最后一次滑动的偏移
           }
         }
       },
+      onScaleEnd: (details) {
+        // 不要再补 panViewport，直接启动惯性动画
+        if (_isPanning && details.velocity.pixelsPerSecond.dx.abs() > 50) {
+          _lastInertiaValue = 0.0; // 启动前归零
+          _startInertiaPhysics(details.velocity.pixelsPerSecond.dx, context.size!.width);
+        }
+      },
       onTapDown: (details) {
-        // 使用真实点击位置
         _handleTap(details.localPosition, context.size!);
       },
       onLongPressStart: (details) {
@@ -618,6 +766,36 @@ class _TimelineCanvasState extends State<TimelineCanvas> {
         size: Size.infinite,
       ),
     );
+  }
+
+  void _startInertiaPhysics(double velocity, double canvasWidth) {
+    // velocity: px/s
+    if (velocity.abs() < 10) return; // 速度太小不启动动画
+    _inertiaController?.stop();
+    _inertiaController?.reset();
+    _lastInertiaValue = 0.0; // 关键：每次动画前重置
+    // 固定动画时长，线性衰减
+    const double duration = 0.8; // 秒
+    final double totalDistance = velocity * duration * 0.5; // 线性衰减，末速度为0，平均速度0.5
+    _inertiaController?.duration = Duration(milliseconds: (duration * 1000).ceil());
+    _inertiaAnimation = Tween<double>(begin: 0, end: totalDistance).animate(CurvedAnimation(
+      parent: _inertiaController!,
+      curve: Curves.decelerate,
+    ))
+      ..addListener(() {
+        final displacement = _inertiaAnimation!.value;
+        final delta = displacement - _lastInertiaValue;
+        if (delta.abs() > 0.1) {
+          widget.manager.panViewport(-delta, canvasWidth);
+          _lastInertiaValue = displacement;
+        }
+      })
+      ..addStatusListener((status) {
+        if (status == AnimationStatus.completed || status == AnimationStatus.dismissed) {
+          _lastInertiaValue = 0.0; // 动画结束后归零
+        }
+      });
+    _inertiaController?.forward();
   }
 
   void _handleTap(Offset position, Size size) {
@@ -638,8 +816,8 @@ class _TimelineCanvasState extends State<TimelineCanvas> {
         final track = trackAssignments[event.id] ?? 0;
         final startX = widget.manager.timeToX(event.startTime, size.width);
         final endX = widget.manager.timeToX(event.endTime!, size.width);
-        final trackHeight = TimelineCanvasStateHelper.calcTrackHeight(size.height, widget.trackCount);
-        final y = TimelineCanvasStateHelper.calcTrackY(size.height, track, widget.trackCount);
+        final trackHeight = TimelineUtils.calcTrackHeight(size.height, widget.trackCount);
+        final y = TimelineUtils.calcTrackY(size.height, track, widget.trackCount);
         if (y < -90000) continue; // 不可见
         final rect = Rect.fromLTRB(
           startX,
@@ -676,6 +854,42 @@ class _TimelineCanvasState extends State<TimelineCanvas> {
       return;
     }
     widget.manager.selectEvent(null);
+  }
+}
+
+// 工具类：轨道高度、Y轴、透明度、对比色等
+class TimelineUtils {
+  static double calcTrackHeight(double canvasHeight, int trackCount) {
+    final t = trackCount.clamp(1, 5);
+    return canvasHeight / (9 + t);
+  }
+  static double calcTrackY(double canvasHeight, int track, int trackCount) {
+    final trackHeight = calcTrackHeight(canvasHeight, trackCount);
+    final trackSpacing = trackHeight + 5;
+    final maxVisibleTracks = ((canvasHeight * 0.6) / trackSpacing).floor();
+    if (track >= maxVisibleTracks) return -99999;
+    final centerY = canvasHeight / 2;
+    final distanceFromAxis = 50.0;
+    return centerY - distanceFromAxis - trackHeight - (track * trackSpacing);
+  }
+  static double eventAlpha(double width, double canvasWidth) {
+    final ratio = width / canvasWidth;
+    const minRatio = 0.2, maxRatio = 1.0, centerRatio = 1.0 / 3.0, minAlpha = 0.7, maxAlpha = 1.0;
+    double alpha;
+    if (ratio < minRatio) {
+      alpha = minAlpha - (minRatio - ratio) * 3.0;
+    } else if (ratio > maxRatio) {
+      alpha = minAlpha - (ratio - maxRatio) * 2.5;
+    } else if (ratio < centerRatio) {
+      alpha = minAlpha + (maxAlpha - minAlpha) * (ratio - minRatio) / (centerRatio - minRatio);
+    } else {
+      alpha = maxAlpha - (maxAlpha - minAlpha) * (ratio - centerRatio) / (maxRatio - centerRatio);
+    }
+    return alpha.clamp(0.0, 1.0);
+  }
+  static Color contrastColor(Color backgroundColor) {
+    final luminance = backgroundColor.computeLuminance();
+    return luminance > 0.5 ? Colors.black87 : Colors.white;
   }
 }
 
@@ -809,28 +1023,32 @@ class TimelinePainter extends CustomPainter {
   });
 
   /// 为事件分配轨道，避免重叠，返回事件ID到轨道号的映射
+  /// 分配算法：
+  /// 1. 先对事件按 startTime、id 排序，保证顺序唯一。
+  /// 2. 依次遍历事件，为每个事件分配最早可用轨道（不与已分配事件重叠）。
+  /// 3. 只要事件列表和轨道数不变，分配结果就不变。
   Map<String, int> _assignEventTracks(List<SpaxisEvent> events, double canvasWidth) {
-    // 按开始时间排序
     final sorted = List<SpaxisEvent>.from(events)
-      ..sort((a, b) => a.startTime.compareTo(b.startTime));
-    final List<DateTime?> trackEndTimes = List.filled(trackCount, null);
+      ..sort((a, b) {
+        final cmp = a.startTime.compareTo(b.startTime);
+        if (cmp != 0) return cmp;
+        return a.id.compareTo(b.id);
+      });
+    final List<DateTime?> trackEndTimes = List.filled(this.trackCount, null);
     final Map<String, int> assignments = {};
     for (final event in sorted) {
       int assignedTrack = 0;
-      for (int t = 0; t < trackCount; t++) {
-        if (trackEndTimes[t] == null ||
-            event.startTime.isAfter(trackEndTimes[t]!)) {
+      for (int t = 0; t < this.trackCount; t++) {
+        final lastEnd = trackEndTimes[t];
+        final eventStart = event.startTime;
+        final eventEnd = event.endTime ?? event.startTime.add(Duration(minutes: 1));
+        if (lastEnd == null || !eventStart.isBefore(lastEnd)) {
           assignedTrack = t;
+          trackEndTimes[t] = eventEnd;
           break;
         }
       }
       assignments[event.id] = assignedTrack;
-      if (event.endTime != null) {
-        trackEndTimes[assignedTrack] = event.endTime;
-      } else {
-        // 时间点事件，假设占用极短时间
-        trackEndTimes[assignedTrack] = event.startTime.add(Duration(minutes: 1));
-      }
     }
     return assignments;
   }
@@ -918,7 +1136,6 @@ class TimelinePainter extends CustomPainter {
     }
   }
 
-// 新增：绘制时间上下文（左下角的淡化大字）
   void _drawTimeContext(Canvas canvas, Size size, TimeUnitConfig unit) {
     // 获取屏幕中央对应的时间
     final centerTime = manager.xToTime(size.width / 2, size.width);
@@ -947,32 +1164,28 @@ class TimelinePainter extends CustomPainter {
     textPainter.paint(canvas, contextPosition);
   }
 
-// 获取时间上下文信息
+  // 获取时间上下文信息
   String _getTimeContextInfo(DateTime centerTime, TimeUnitConfig unit) {
     switch (unit.unit) {
       case TimeUnit.decade:
         final century = ((centerTime.year - 1) ~/ 100) + 1;
         return '${century}世纪';
-
       case TimeUnit.year:
         final decade = (centerTime.year ~/ 10) * 10;
         return '${decade}年代';
-
       case TimeUnit.month:
         return '${centerTime.year}年';
-
       case TimeUnit.day:
         return '${centerTime.year}年\n${centerTime.month}月';
-
       case TimeUnit.hour:
         return '${centerTime.year}.${centerTime.month}.${centerTime.day}';
-
       case TimeUnit.minute:
         return '${centerTime.year}.${centerTime.month}.${centerTime.day}\n${centerTime.hour}时';
+      default:
+        return '';
     }
   }
 
-// 获取上下文字体大小
   double _getContextFontSize(TimeUnitConfig unit) {
     switch (unit.unit) {
       case TimeUnit.decade:
@@ -986,6 +1199,8 @@ class TimelinePainter extends CustomPainter {
       case TimeUnit.hour:
         return 28;
       case TimeUnit.minute:
+        return 24;
+      default:
         return 24;
     }
   }
@@ -1049,15 +1264,28 @@ class TimelinePainter extends CustomPainter {
     }
   }
 
-  // 修改主刻度绘制，去掉重复的前缀
+  // 计算主刻度透明度，随当前时间单位的缩放区间平滑渐变
+  double _getMajorTickAlpha(double zoomLevel, double minZoom, double maxZoom) {
+    final double fadeIn = minZoom * 0.5;
+    final double fadeOut = maxZoom * 2.0;
+    // 最小透明度提升到0.35，最大为1.0
+    if (zoomLevel <= fadeIn) return 0.35;
+    if (zoomLevel >= fadeOut) return 1.0;
+    return (0.35 + ((zoomLevel - fadeIn) / (fadeOut - fadeIn)) * (1.0 - 0.35)).clamp(0.35, 1.0);
+  }
+
+  // 修改主刻度绘制，主刻度线和标签都用透明度渐变，区间随当前时间单位变化
   void _drawMajorMarkers(Canvas canvas, Size size, DateTime startTime,
       Duration interval, TimeUnitConfig unit) {
+    final double majorAlpha = _getMajorTickAlpha(
+      manager.zoomLevel, unit.minZoomLevel, unit.maxZoomLevel);
+    if (majorAlpha < 0.01) return; // 透明度极低时不绘制
     final paint = Paint()
-      ..color = Colors.grey[700]!
+      ..color = Colors.grey[700]!.withOpacity(majorAlpha)
       ..strokeWidth = 2;
 
     final textStyle = TextStyle(
-      color: Colors.grey[800],
+      color: Colors.grey[800]!.withOpacity(majorAlpha),
       fontSize: 13,
       fontWeight: FontWeight.w500,
     );
@@ -1074,8 +1302,9 @@ class TimelinePainter extends CustomPainter {
 
       if (x >= -100 && x <= size.width + 100) {
         // 绘制主刻度线
+        // 只绘制下半部分主刻度线
         canvas.drawLine(
-          Offset(x, size.height / 2 - 25),
+          Offset(x, size.height / 2),
           Offset(x, size.height / 2 + 25),
           paint,
         );
@@ -1096,11 +1325,11 @@ class TimelinePainter extends CustomPainter {
         );
 
         final bgPaint = Paint()
-          ..color = Colors.white.withOpacity(0.95)
+          ..color = Colors.white.withOpacity(0.95 * majorAlpha)
           ..style = PaintingStyle.fill;
 
         final borderPaint = Paint()
-          ..color = Colors.grey[300]!
+          ..color = Colors.grey[300]!.withOpacity(majorAlpha)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1;
 
@@ -1124,7 +1353,7 @@ class TimelinePainter extends CustomPainter {
     }
   }
 
-// 新的简化时间标签格式化（去掉重复前缀）
+  // 新的简化时间标签格式化（去掉重复前缀）
   String _formatSimplifiedTimeLabel(DateTime time, TimeUnitConfig unit) {
     switch (unit.unit) {
       case TimeUnit.decade:
@@ -1147,10 +1376,22 @@ class TimelinePainter extends CustomPainter {
     }
   }
 
+  // 计算小刻度透明度，随缩放平滑变化
+  double _getMinorTickAlpha(double zoomLevel) {
+    const double minZoom = 1.0;
+    const double maxZoom = 5.0;
+    // 最小透明度提升到0.18，最大为0.85
+    if (zoomLevel <= minZoom) return 0.18;
+    if (zoomLevel >= maxZoom) return 0.85;
+    return (0.18 + (zoomLevel - minZoom) / (maxZoom - minZoom) * (0.85 - 0.18)).clamp(0.18, 0.85);
+  }
+
   void _drawMinorMarkers(Canvas canvas, Size size, DateTime startTime,
       Duration interval, TimeUnitConfig unit) {
+    final double minorAlpha = _getMinorTickAlpha(manager.zoomLevel);
+    if (minorAlpha < 0.01) return; // 透明度极低时不绘制
     final paint = Paint()
-      ..color = Colors.grey[400]!
+      ..color = Colors.grey[400]!.withOpacity(minorAlpha)
       ..strokeWidth = 1;
 
     // 计算次刻度数量
@@ -1171,8 +1412,9 @@ class TimelinePainter extends CustomPainter {
         final x = manager.timeToX(minorTime, size.width);
 
         if (x >= 0 && x <= size.width) {
+          // 只绘制下半部分次刻度线
           canvas.drawLine(
-            Offset(x, size.height / 2 - 12),
+            Offset(x, size.height / 2),
             Offset(x, size.height / 2 + 12),
             paint,
           );
@@ -1326,56 +1568,15 @@ class TimelinePainter extends CustomPainter {
 
   // 改进的事件绘制方法
   void _drawEvent(Canvas canvas, Size size, SpaxisEvent event, int track) {
-    // 计算事件透明度
-    final double alpha = _calculateEventAlpha(event, size);
-    if (alpha < 0.01) return; // 完全透明则不绘制
     final startX = manager.timeToX(event.startTime, size.width);
     final endX = event.endTime != null
         ? manager.timeToX(event.endTime!, size.width)
         : startX + math.max(20, 80 * manager.zoomLevel);
-    // 动态轨道高度和位置（只和轨道数有关）
-    final trackCountForHeight = trackCount.clamp(1, 5); // 1-5
-    double trackHeight;
-    switch (trackCountForHeight) {
-      case 1:
-        trackHeight = size.height / 10;
-        break;
-      case 2:
-        trackHeight = size.height / 11;
-        break;
-      case 3:
-        trackHeight = size.height / 12;
-        break;
-      case 4:
-        trackHeight = size.height / 13;
-        break;
-      case 5:
-        trackHeight = size.height / 14;
-        break;
-      default:
-        trackHeight = size.height / 10;
-    }
-    final trackSpacing = trackHeight + 5;
-    final maxVisibleTracks = ((size.height * 0.6) / trackSpacing).floor();
-    final trackLevel = track;
-    if (trackLevel >= maxVisibleTracks) return;
-    final centerY = size.height / 2;
-    final distanceFromAxis = 50.0;
-    final y = centerY - distanceFromAxis - trackHeight - (trackLevel * trackSpacing);
-    final viewportCenterTime = manager.xToTime(size.width / 2, size.width);
-    final eventCenterTime = event.endTime != null
-        ? event.startTime.add(event.endTime!.difference(event.startTime) ~/ 2)
-        : event.startTime;
-    final distanceMs = (eventCenterTime.millisecondsSinceEpoch - viewportCenterTime.millisecondsSinceEpoch).abs();
-    final viewportDurationMs = manager.viewportDurationMs;
-    final fadeThreshold = (viewportDurationMs * 0.5).toInt();
-    double distanceAlpha = 1.0;
-    if (distanceMs >= fadeThreshold) {
-      distanceAlpha = 0.0;
-    } else {
-      distanceAlpha = 1.0 - (distanceMs / fadeThreshold);
-      distanceAlpha = distanceAlpha.clamp(0.0, 1.0);
-    }
+    final width = (endX - startX).abs();
+    final alpha = TimelineUtils.eventAlpha(width, size.width);
+    if (alpha < 0.01) return;
+    final trackHeight = TimelineUtils.calcTrackHeight(size.height, trackCount);
+    final y = TimelineUtils.calcTrackY(size.height, track, trackCount);
     final eventColor = event.color.withOpacity(alpha * 0.85);
     final paint = Paint()
       ..color = eventColor
@@ -1415,7 +1616,7 @@ class TimelinePainter extends CustomPainter {
           12.0 * math.sqrt(manager.zoomLevel).clamp(0.7, 1.5) * alpha
         );
         final textStyle = TextStyle(
-          color: _getContrastColor(eventColor).withOpacity(alpha),
+          color: TimelineUtils.contrastColor(eventColor).withOpacity(alpha),
           fontSize: fontSize,
           fontWeight: FontWeight.w600,
           shadows: [Shadow(color: Colors.black26, blurRadius: 1)],
@@ -1457,7 +1658,7 @@ class TimelinePainter extends CustomPainter {
   void _drawEventDetails(Canvas canvas, Rect rect, SpaxisEvent event, double alpha) {
     if (event.description.isEmpty) return;
     final detailStyle = TextStyle(
-      color: _getContrastColor(event.color).withOpacity(alpha * 0.8),
+      color: TimelineUtils.contrastColor(event.color).withOpacity(alpha * 0.8),
       fontSize: 9 * math.min(1.2, manager.zoomLevel / 10),
       fontWeight: FontWeight.normal,
     );
@@ -1539,15 +1740,42 @@ class TimelinePainter extends CustomPainter {
     }
   }
 
-  // 获取对比色
-  Color _getContrastColor(Color backgroundColor) {
-    final luminance = backgroundColor.computeLuminance();
-    return luminance > 0.5 ? Colors.black87 : Colors.white;
-  }
-
   @override
   bool shouldRepaint(TimelinePainter oldDelegate) {
     return true;
+  }
+}
+
+// 小圆形缩放按钮组件
+class _ZoomButton extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback? onTap;
+  const _ZoomButton({required this.icon, this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Opacity(
+        opacity: onTap == null ? 0.4 : 1.0,
+        child: Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            shape: BoxShape.circle,
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black12,
+                blurRadius: 4,
+                offset: Offset(0, 2),
+              ),
+            ],
+            border: Border.all(color: Colors.grey[300]!),
+          ),
+          child: Icon(icon, size: 22, color: Colors.blueGrey),
+        ),
+      ),
+    );
   }
 }
 
@@ -1567,6 +1795,7 @@ class EventEditDialog extends StatefulWidget {
   _EventEditDialogState createState() => _EventEditDialogState();
 }
 
+// EventEditDialog State
 class _EventEditDialogState extends State<EventEditDialog> {
   late TextEditingController _titleController;
   late TextEditingController _descriptionController;
@@ -1584,7 +1813,7 @@ class _EventEditDialogState extends State<EventEditDialog> {
     _startTime = widget.event?.startTime ?? widget.initialTime;
     _endTime = widget.event?.endTime ?? _startTime.add(Duration(days: 1)); // 默认1天
     _selectedColor = widget.event?.color ?? Colors.blue;
-    _isPointEvent = widget.event?.endTime == null ? false : false; // 新建默认时间段
+    _isPointEvent = widget.event?.endTime == null;
   }
 
   @override
@@ -1610,15 +1839,11 @@ class _EventEditDialogState extends State<EventEditDialog> {
               children: [
                 Text('事件类型: '),
                 Switch(
-                  value: !_isPointEvent,
+                  value: _isPointEvent,
                   onChanged: (value) {
                     setState(() {
-                      _isPointEvent = !value;
-                      if (_isPointEvent) {
-                        _endTime = null;
-                      } else {
-                        _endTime = _startTime.add(Duration(days: 1));
-                      }
+                      _isPointEvent = value;
+                      _endTime = value ? null : _startTime.add(Duration(days: 1));
                     });
                   },
                 ),
@@ -1808,4 +2033,3 @@ class EventDetailsDialog extends StatelessWidget {
     );
   }
 }
-
