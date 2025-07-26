@@ -1,13 +1,580 @@
 import 'dart:convert';
+import 'package:provider/provider.dart';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
 
-void main() {
+import 'package:path_provider/path_provider.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:intl/intl.dart';
+import 'package:collection/collection.dart';
+
+// 文本解析工具类
+class TextParser {
+  // 支持的日期格式
+  static final List<DateFormat> dateFormats = [
+    DateFormat('yyyy-MM-dd'),
+    DateFormat('yyyy/MM/dd'),
+    DateFormat('MM-dd-yyyy'),
+    DateFormat('dd/MM/yyyy'),
+    DateFormat('yyyy年MM月dd日'),
+    DateFormat('MM月dd日'),
+    DateFormat('yyyy-MM'),
+    DateFormat('yyyy年MM月'),
+  ];
+
+  // 解析文本提取事件
+  static List<SpaxisEvent> parseText(String text) {
+    final events = <SpaxisEvent>[];
+    final lines = text.split(RegExp(r'[\n。；;！!?？]')).where((l) => l.trim().isNotEmpty);
+    
+    for (final line in lines) {
+      final trimmedLine = line.trim();
+      if (trimmedLine.isEmpty) continue;
+      
+      // 提取日期
+      DateTime? startTime;
+      DateTime? endTime;
+      String content = trimmedLine;
+      
+      // 尝试匹配各种日期格式
+      for (final format in dateFormats) {
+        try {
+          // 查找日期字符串
+          final match = RegExp(format.pattern).firstMatch(trimmedLine);
+          if (match != null) {
+            final matchedText = match.group(0)!; // 非空断言
+              if (matchedText.isNotEmpty) { // 修正缩进并添加空字符串检查
+                startTime = format.parse(matchedText);
+                endTime = startTime.add(Duration(days: 1));
+                content = trimmedLine.replaceAll(matchedText, '').trim();
+                break;
+              }
+          }
+        } catch (_) {
+          continue;
+        }
+      }
+      
+      // 如果没有找到明确日期，使用当前日期
+      startTime ??= DateTime.now();
+      endTime ??= startTime.add(Duration(days: 1));
+      
+      // 生成标题（取前15个字或根据关键词）
+      final title = content.length > 15 ? content.substring(0, 15) + '...' : content;
+      
+      // 创建事件对象
+      events.add(SpaxisEvent(
+        id: UniqueKey().toString(),
+        title: title,
+        startTime: startTime,
+        endTime: endTime,
+        description: content,
+        color: _getRandomColor(),
+      ));
+    }
+    
+    return events;
+  }
+  
+  // 生成随机颜色用于事件区分
+  static Color _getRandomColor() {
+    final colors = [
+      Colors.blue, Colors.green, Colors.orange, Colors.purple,
+      Colors.red, Colors.teal, Colors.indigo, Colors.amber
+    ];
+    return colors[math.Random().nextInt(colors.length)];
+  }
+}
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // 请求相册权限
+  await Permission.photos.request();
   runApp(SpaxisApp());
 }
+
+class ReviewSettingsPage extends StatefulWidget {
+
+  const ReviewSettingsPage({super.key});
+
+  @override
+  _ReviewSettingsPageState createState() => _ReviewSettingsPageState();
+}
+
+class _ReviewSettingsPageState extends State<ReviewSettingsPage> {
+  late List<SpaxisEvent> _events;
+  final List<String> _musicOptions = ['无音乐', '背景音乐1', '背景音乐2', '背景音乐3', '背景音乐4', '背景音乐5'];
+  // 存储每个事件的音乐选择，键为事件ID，值为音乐名称
+  Map<String, String> _eventMusicSelections = {};
+  // 存储每个事件的音乐启用状态
+  Map<String, bool> _eventMusicEnabled = {};
+
+  @override
+  void initState() {
+    super.initState();
+    final spaxisManager = Provider.of<SpaxisManager>(context, listen: false);
+    _events = List.from(spaxisManager.events);
+    // 初始化每个事件的音乐设置
+    _events.forEach((event) {
+      _eventMusicSelections[event.id] = '无音乐';
+      _eventMusicEnabled[event.id] = true;
+    });
+  }
+
+  // 事件确认对话框
+  void _showEventsConfirmationDialogV2(BuildContext context, List<SpaxisEvent> events) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog( // 确保仅包含 context 和 builder 两个命名参数
+      title: Text('确认事件信息'),
+      content: Container(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Column(
+            children: events.map((event) {
+              return Card(
+                margin: EdgeInsets.symmetric(vertical: 8),
+                child: Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('标题: ${event.title}'),
+                      Text('时间: ${DateFormat.yMd().add_jm().format(event.startTime)}'),
+                      TextField(
+                        decoration: InputDecoration(labelText: '描述'),
+                        onChanged: (value) => event.description = value,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text('取消'),
+        ),
+        TextButton(
+          onPressed: () {
+            final spaxisManager = Provider.of<SpaxisManager>(context, listen: false);
+            events.forEach((event) => spaxisManager.addEvent(event));
+            Navigator.pop(context);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('成功添加 ${events.length} 个事件')),
+            );
+          },
+          child: Text('确认添加'),
+        )
+      ],
+    ),
+    );
+  }
+  }  
+
+  // 添加事件确认对话框实现
+  void _showEventsConfirmationDialog(BuildContext context, List<SpaxisEvent> events) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('确认事件信息'),
+        content: Container(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              children: events.map((event) {
+                return Card(
+                  margin: EdgeInsets.symmetric(vertical: 8),
+                  child: Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Text(event.title),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: Text('取消')),
+          TextButton(onPressed: () {}, child: Text('确认')),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text('回顾设置')),
+      body: Padding(
+        padding: EdgeInsets.all(16.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children:[
+            Text('事件顺序设置', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            Expanded(
+              child: ReorderableListView(
+                children: _events.map((event) => ListTile(
+                  key: Key(event.id),
+                  title: Text(event.title),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('${event.startTime.year}-${event.startTime.month}-${event.startTime.day}'),
+                      // 添加音乐选择控件
+                      Row(
+                        children: [
+                          Checkbox(
+                            value: _eventMusicEnabled[event.id] ?? true,
+                            onChanged: (value) => setState(() {
+                              _eventMusicEnabled[event.id] = value!;
+                            }),
+                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          Text('音乐:', style: TextStyle(fontSize: 14)),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: DropdownButton<String>(
+                              value: _eventMusicSelections[event.id],
+                              items: _musicOptions.map((music) => DropdownMenuItem(
+                                value: music,
+                                child: Text(music, style: TextStyle(fontSize: 14)),
+                              )).toList(),
+                              onChanged: _eventMusicEnabled[event.id] ?? true
+                                  ? (value) => setState(() {
+                                      _eventMusicSelections[event.id] = value!;
+                                    })
+                                  : null,
+                              isExpanded: true,
+                              underline: SizedBox(),
+                              style: TextStyle(fontSize: 14, color: Colors.black87),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                )).toList(),
+                onReorder: (oldIndex, newIndex) {
+                  setState(() {
+                    if (oldIndex < newIndex) newIndex--;
+                    final item = _events.removeAt(oldIndex);
+                    _events.insert(newIndex, item);
+                  });
+                },
+              ),
+            ),
+
+          ],
+        ),
+      ),
+      floatingActionButton: FloatingActionButton(
+        child: Icon(Icons.play_arrow),
+        onPressed: () {
+          // 这里将实现播放回顾功能
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (context) => ReviewPlayerPage(
+              events: _events,
+              eventMusicSelections: _eventMusicSelections,
+              eventMusicEnabled: _eventMusicEnabled,
+            )),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class ReviewPlayerPage extends StatefulWidget {
+  final List<SpaxisEvent> events;
+  final Map<String, String> eventMusicSelections;
+  final Map<String, bool> eventMusicEnabled;
+
+  const ReviewPlayerPage({
+    super.key,
+    required this.events,
+    required this.eventMusicSelections,
+    required this.eventMusicEnabled,
+  });
+
+  @override
+  _ReviewPlayerPageState createState() => _ReviewPlayerPageState();
+}
+
+class _ReviewPlayerPageState extends State<ReviewPlayerPage> {
+  late AudioPlayer _audioPlayer;
+  bool _autoPlay = false; // 自动播放开关状态
+  bool _isPlaying = false;
+  Duration _currentPosition = Duration.zero;
+  Duration _totalDuration = Duration.zero;
+  int _currentEventIndex = 0;
+  bool _musicEnabled = true; // 背景音乐开关状态
+  List<SpaxisEvent> _events = []; // 事件列表
+  SpaxisEvent? _currentEvent;
+  ImageProvider? _backgroundImage;
+
+  @override
+  void initState() {
+    super.initState();
+    _audioPlayer = AudioPlayer();
+    _initAudioPlayer();
+    _loadEvents();
+  }
+
+  Future<void> _initAudioPlayer() async {
+    await _audioPlayer.setReleaseMode(ReleaseMode.stop);
+
+    _audioPlayer.onDurationChanged.listen((duration) {
+      setState(() => _totalDuration = duration);
+    });
+
+    _audioPlayer.onPositionChanged.listen((position) {
+      setState(() => _currentPosition = position);
+    });
+
+    _audioPlayer.onPlayerComplete.listen((_) {
+      setState(() => _isPlaying = false);
+      if (_autoPlay) {
+    _nextEvent(); // 自动播放下一个事件
+  }
+    });
+  }
+
+  Future<void> _loadEvents() async {
+    // 加载事件数据
+    setState(() {
+      _events = widget.events; // 从构造函数获取事件列表
+      if (_events.isNotEmpty) {
+        _currentEventIndex = 0;
+        _currentEvent = _events[_currentEventIndex];
+        _loadBackgroundImage();
+        if (_musicEnabled && _currentEvent?.backgroundMusicPath != null) {
+          _playBackgroundMusic();
+        }
+      }
+    });
+  }
+
+  Future<void> _loadBackgroundImage() async {
+    if (_currentEvent?.backgroundImagePath != null) {
+      setState(() {
+        _backgroundImage = FileImage(File(_currentEvent!.backgroundImagePath!));
+      });
+    }
+  }
+
+  Future<void> _playBackgroundMusic() async {
+    if (_currentEvent?.backgroundMusicPath != null) {
+      await _audioPlayer.play(DeviceFileSource(_currentEvent!.backgroundMusicPath!));
+      setState(() => _isPlaying = true);
+    }
+  }
+
+  void _nextEvent() {
+    if (_currentEventIndex < _events.length - 1) {
+      setState(() {
+        _currentEventIndex++;
+        _currentEvent = _events[_currentEventIndex];
+        _loadBackgroundImage();
+        _audioPlayer.stop();
+        if (_musicEnabled && _currentEvent?.backgroundMusicPath != null) {
+          _playBackgroundMusic();
+        }
+      });
+    } else if (_autoPlay) {
+      // 自动播放循环到第一个事件
+      setState(() {
+        _currentEventIndex = 0;
+        _currentEvent = _events[_currentEventIndex];
+        _loadBackgroundImage();
+        _audioPlayer.stop();
+        if (_musicEnabled && _currentEvent?.backgroundMusicPath != null) {
+          _playBackgroundMusic();
+        }
+      });
+    }
+  }
+
+  void _prevEvent() {
+    if (_currentEventIndex > 0) {
+      setState(() {
+        _currentEventIndex--;
+        _currentEvent = _events[_currentEventIndex];
+        _loadBackgroundImage();
+        _audioPlayer.stop();
+        if (_musicEnabled && _currentEvent?.backgroundMusicPath != null) {
+          _playBackgroundMusic();
+        }
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: _currentEvent == null ? Center(child: CircularProgressIndicator()) : Stack(
+        children: [
+            // 背景图片
+            _buildBackgroundImage(),
+            // 事件内容
+            _buildEventContent(),
+            // 左右切换手势区域
+            _buildNavigationGestures(),
+            _buildTopControls(), // 确保这些方法在类内部可见
+            _buildBottomControls(),
+          ],
+      ),
+    );
+  }
+
+  Widget _buildBackgroundImage() {
+    return _backgroundImage != null ? Container(
+      decoration: BoxDecoration(
+        image: DecorationImage(
+          image: _backgroundImage!,
+          fit: BoxFit.cover,
+          colorFilter: ColorFilter.mode(Colors.black54, BlendMode.darken), // 暗化背景确保文字可读性
+        ),
+      ),
+    ) : Container(color: Colors.black);
+  }
+
+  Widget _buildEventContent() {
+    return Column(
+      children: [
+        // 标题放在最上方
+        Padding(
+          padding: EdgeInsets.only(top: 80, left: 24, right: 24),
+          child: Text(
+            _currentEvent!.title,
+            style: TextStyle(
+              fontSize: 28,
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+              shadows: [Shadow(color: Colors.black, blurRadius: 4)],
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ),
+        // 描述放在界面下方四分之一处
+        Expanded(
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: MediaQuery.of(context).size.height / 4, left: 24, right: 24),
+              child: Text(
+                _currentEvent!.description,
+                style: TextStyle(
+                  fontSize: 18,
+                  color: Colors.white,
+                  shadows: [Shadow(color: Colors.black, blurRadius: 4)],
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildNavigationGestures() {
+    return Row(
+      children: [
+        // 左侧点击区域
+        Expanded(
+          child: GestureDetector(
+            onTap: _prevEvent,
+            child: Container(color: Colors.transparent),
+          ),
+        ),
+        // 右侧点击区域
+        Expanded(
+          child: GestureDetector(
+            onTap: _nextEvent,
+            child: Container(color: Colors.transparent),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTopControls() {
+  return Align(
+    alignment: Alignment.topRight,
+    child: Padding(
+      padding: EdgeInsets.only(top: 40, right: 20),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // 音乐开关按钮
+          Row(
+            children: [
+              Icon(Icons.music_note, color: Colors.white, size: 24),
+              Switch(
+                value: _musicEnabled,
+                onChanged: (value) {
+                  setState(() => _musicEnabled = value);
+                  if (value && _currentEvent?.backgroundMusicPath != null) {
+                    _playBackgroundMusic();
+                  } else {
+                    _audioPlayer.pause();
+                  }
+                },
+                activeColor: Colors.blue,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            ],
+          ),
+          SizedBox(width: 16),
+          // 退出按钮
+          IconButton(
+            icon: Icon(Icons.close, color: Colors.white, size: 28),
+            onPressed: () => Navigator.pop(context),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+  Widget _buildBottomControls() {
+    return Align(
+      alignment: Alignment.bottomRight,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: 40, right: 40),
+        child: Row(
+          children: [
+            Icon(Icons.play_arrow, color: Colors.white),
+            Switch(
+              value: _autoPlay,
+              onChanged: (value) => setState(() => _autoPlay = value),
+              activeColor: Colors.blue,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _audioPlayer.dispose();
+    super.dispose();
+  }
+}
+
 
 class SpaxisApp extends StatelessWidget {
   @override
@@ -21,6 +588,8 @@ class SpaxisApp extends StatelessWidget {
       home: SpaxisHomePage(),
     );
   }
+
+
 }
 
 // 数据模型
@@ -34,6 +603,8 @@ class SpaxisEvent {
   int priority;
   Color color;
   double minZoomLevel;
+  String? backgroundImagePath; // 新增背景图片路径属性
+  String? backgroundMusicPath; // 背景音乐路径属性
 
   SpaxisEvent({
     required this.id,
@@ -45,6 +616,8 @@ class SpaxisEvent {
     this.priority = 1,
     this.color = Colors.blue,
     this.minZoomLevel = 1.0,
+    this.backgroundImagePath, // 添加到构造函数
+    this.backgroundMusicPath, // 背景音乐路径参数
   });
 
   Map<String, dynamic> toJson() {
@@ -58,13 +631,15 @@ class SpaxisEvent {
       'priority': priority,
       'color': color.value,
       'min_zoom_level': minZoomLevel,
-    };
+    'background_image_path': backgroundImagePath, // 添加到JSON序列化
+    'background_music_path': backgroundMusicPath, // 添加背景音乐路径到JSON
+  };
   }
 
   factory SpaxisEvent.fromJson(Map<String, dynamic> json) {
     return SpaxisEvent(
       id: json['id'],
-      title: json['title'],
+      title: json['title']!,
       startTime: DateTime.parse(json['start_time']),
       endTime:
           json['end_time'] != null ? DateTime.parse(json['end_time']) : null,
@@ -73,6 +648,8 @@ class SpaxisEvent {
       priority: json['priority'] ?? 1,
       color: Color(json['color'] ?? Colors.blue.value),
       minZoomLevel: (json['min_zoom_level'] ?? 1.0).toDouble(),
+      backgroundImagePath: json['background_image_path'], // 从JSON反序列化
+      backgroundMusicPath: json['background_music_path'], // 从JSON反序列化背景音乐路径
     );
   }
 }
@@ -83,6 +660,7 @@ class SpaxisManager extends ChangeNotifier {
   DateTime _viewportEnd = DateTime.now().add(Duration(days: 365));
   double _zoomLevel = 1.0;
   SpaxisEvent? _selectedEvent;
+  String _timelineName = "我的事件线"; // 只保留这一个声明
 
   int _trackCount = 1;
   int get trackCount => _trackCount;
@@ -90,6 +668,16 @@ class SpaxisManager extends ChangeNotifier {
     if (_trackCount != value) {
       _trackCount = value.clamp(1, 5);
       notifyListeners();
+    }
+  }
+
+  // 添加时间线名称的getter和setter
+  String get timelineName => _timelineName;
+  set timelineName(String name) {
+    if (_timelineName != name) {
+      _timelineName = name;
+      notifyListeners();
+      _saveToFile();
     }
   }
 
@@ -329,9 +917,16 @@ class SpaxisManager extends ChangeNotifier {
   Future<void> _saveToFile() async {
     try {
       final directory = await getApplicationDocumentsDirectory();
-      final file = File('${directory.path}/spaxis_data.jsonl');
-      final lines = _events.map((event) => jsonEncode(event.toJson())).toList();
-      await file.writeAsString(lines.join('\n'));
+      final file = File('${directory.path}/spaxis_data.json');
+      
+      final data = {
+        'events': _events.map((e) => e.toJson()).toList(),
+        'viewportStart': _viewportStart.toIso8601String(),
+        'viewportEnd': _viewportEnd.toIso8601String(),
+        'zoomLevel': _zoomLevel,
+        'timelineName': _timelineName, // 保存时间线名称
+      };
+      await file.writeAsString(jsonEncode(data));
     } catch (e) {
       print('保存文件失败: $e');
     }
@@ -340,18 +935,29 @@ class SpaxisManager extends ChangeNotifier {
   Future<void> loadFromFile() async {
     try {
       final directory = await getApplicationDocumentsDirectory();
-      final file = File('${directory.path}/spaxis_data.jsonl');
-
+      final file = File('${directory.path}/spaxis_data.json');
+      
       if (await file.exists()) {
-        final content = await file.readAsString();
-        final lines =
-            content.split('\n').where((line) => line.trim().isNotEmpty);
-
-        _events = lines.map((line) {
-          final json = jsonDecode(line);
-          return SpaxisEvent.fromJson(json);
-        }).toList();
-
+        final contents = await file.readAsString();
+        final json = jsonDecode(contents);
+        
+        _events = (json['events'] as List)
+            .map((e) => SpaxisEvent.fromJson(e))
+            .toList();
+        
+        if (json.containsKey('viewportStart')) {
+          _viewportStart = DateTime.parse(json['viewportStart']);
+        }
+        if (json.containsKey('viewportEnd')) {
+          _viewportEnd = DateTime.parse(json['viewportEnd']);
+        }
+        if (json.containsKey('zoomLevel')) {
+          _zoomLevel = json['zoomLevel'].toDouble();
+        }
+        if (json.containsKey('timelineName')) { // 加载时间线名称
+          _timelineName = json['timelineName'] ?? '我的事件线';
+        }
+        
         notifyListeners();
       } else {
         // 创建示例数据
@@ -374,6 +980,7 @@ class SpaxisManager extends ChangeNotifier {
         description: '深入学习Flutter开发',
         color: Colors.blue,
         minZoomLevel: 0.5,
+        backgroundMusicPath: 'assets/music/default.mp3',
       ),
       SpaxisEvent(
         id: '2',
@@ -382,6 +989,7 @@ class SpaxisManager extends ChangeNotifier {
         description: '我的生日',
         color: Colors.pink,
         minZoomLevel: 2.0,
+        backgroundMusicPath: 'assets/music/default.mp3',
       ),
       SpaxisEvent(
         id: '3',
@@ -391,6 +999,7 @@ class SpaxisManager extends ChangeNotifier {
         description: '大学生涯',
         color: Colors.green,
         minZoomLevel: 0.1,
+        backgroundMusicPath: 'assets/music/default.mp3',
       ),
       SpaxisEvent(
         id: '4',
@@ -399,6 +1008,7 @@ class SpaxisManager extends ChangeNotifier {
         description: '今天的标记',
         color: Colors.red,
         minZoomLevel: 1.0,
+        backgroundMusicPath: 'assets/music/default.mp3',
       ),
     ];
     notifyListeners();
@@ -422,6 +1032,189 @@ class _SpaxisHomePageState extends State<SpaxisHomePage> {
     super.initState();
     _manager = SpaxisManager();
     _manager.loadFromFile();
+  }
+
+  void _showRenameDialog(BuildContext context) {
+    final TextEditingController controller = TextEditingController(
+      text: _manager.timelineName,
+    );
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('命名事件线'),
+        content: TextField(
+          controller: controller,
+          decoration: InputDecoration(
+            hintText: '请输入事件线名称',
+          ),
+          autofocus: true,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text('取消'),
+          ),
+          TextButton(
+            onPressed: () {
+              if (controller.text.trim().isNotEmpty) {
+                setState(() {
+                  _manager.timelineName = controller.text.trim();
+                });
+              }
+              Navigator.pop(context);
+            },
+            child: Text('保存'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // 添加导入对话框方法
+  void _showImportDialog(BuildContext context) {
+    final TextEditingController controller = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('导入事件文本'),
+        content: TextField(
+          controller: controller,
+          decoration: InputDecoration(
+            hintText: '请输入事件描述文本...',
+            border: OutlineInputBorder(),
+          ),
+          maxLines: 5,
+          autofocus: true,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text('取消'),
+          ),
+          TextButton(
+            onPressed: () async {
+              if (controller.text.trim().isNotEmpty) {
+                // 解析文本提取事件
+                final events = TextParser.parseText(controller.text.trim());
+                
+                // 关闭当前对话框
+                Navigator.pop(context);
+                
+                // 显示事件确认对话框
+                if (events.isNotEmpty) {
+                  _showEventsConfirmationDialog(context, events);
+                }
+              }
+            },
+            child: Text('解析'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // 添加事件确认对话框实现
+  void _showEventsConfirmationDialog(BuildContext context, List<SpaxisEvent> events) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('确认事件信息'),
+        content: Container(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              children: events.map((event) {
+                return Card(
+                  margin: EdgeInsets.symmetric(vertical: 8),
+                  child: Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TextFormField(
+                          initialValue: event.title,
+                          decoration: InputDecoration(
+                            labelText: '事件标题',
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (value) => event.title = value,
+                        ),
+                        SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextFormField(
+                                initialValue: DateFormat('yyyy-MM-dd').format(event.startTime),
+                                decoration: InputDecoration(
+                                  labelText: '开始时间',
+                                  border: OutlineInputBorder(),
+                                ),
+                                onChanged: (value) {
+                                  try {
+                                    event.startTime = DateFormat('yyyy-MM-dd').parse(value);
+                                  } catch (_) {}
+                                },
+                              ),
+                            ),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: TextFormField(
+                                initialValue: DateFormat('yyyy-MM-dd').format(event.endTime!),
+                                decoration: InputDecoration(
+                                  labelText: '结束时间',
+                                  border: OutlineInputBorder(),
+                                ),
+                                onChanged: (value) {
+                                  try {
+                                    event.endTime = DateFormat('yyyy-MM-dd').parse(value);
+                                  } catch (_) {}
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                        SizedBox(height: 8),
+                        TextFormField(
+                          initialValue: event.description,
+                          decoration: InputDecoration(
+                            labelText: '事件描述',
+                            border: OutlineInputBorder(),
+                          ),
+                          maxLines: 2,
+                          onChanged: (value) => event.description = value,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ],
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text('取消'),
+          ),
+          TextButton(
+            onPressed: () {
+              final spaxisManager = Provider.of<SpaxisManager>(context, listen: false);
+              // 添加所有事件到时间线
+              events.forEach((event) => spaxisManager.addEvent(event));
+              Navigator.pop(context);
+              
+              // 显示成功提示
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('成功添加 ${events.length} 个事件')),
+              );
+            },
+            child: Text('添加事件'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -546,16 +1339,16 @@ class _SpaxisHomePageState extends State<SpaxisHomePage> {
         },
         items: const [
           BottomNavigationBarItem(
-            icon: Icon(Icons.event), // 更换为event图标
-            label: 'spaxis',
+            icon: Icon(Icons.home),
+            label: '命迹',
           ),
           BottomNavigationBarItem(
             icon: Icon(Icons.settings),
-            label: 'set',
+            label: '设置',
           ),
           BottomNavigationBarItem(
             icon: Icon(Icons.person),
-            label: 'user',
+            label: '用户',
           ),
         ],
       ),
@@ -571,13 +1364,57 @@ class _SpaxisHomePageState extends State<SpaxisHomePage> {
           alignment: Alignment.topLeft,
           child: Padding(
             padding: const EdgeInsets.only(left: 12, top: 8),
-            child: Text(
-              '缩放: ${_manager.zoomLevel.toStringAsFixed(1)}x  |  事件数: ${_manager.events.length}  |  可见: ${_manager.getVisibleEvents().length}',
-              style: TextStyle(
-                color: Colors.grey[600],
-                fontSize: 12,
-              ),
+            child: Row(
+            children: [
+              // 添加命名按钮
+              ElevatedButton(
+            onPressed: () => _showRenameDialog(context), // 修复方法调用
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.blue,
+              padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              textStyle: TextStyle(fontSize: 14),
             ),
+            child: Text(
+              _manager.timelineName.isEmpty ? '命名时间线' : _manager.timelineName,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+              SizedBox(width: 16),
+            // 添加导入按钮
+            ElevatedButton(
+              onPressed: () => _showImportDialog(context),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.green,
+                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                textStyle: TextStyle(fontSize: 14),
+              ),
+              child: Text('导入'),
+            ),
+            SizedBox(width: 16),
+              // 添加回顾按钮
+              ElevatedButton(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (context) => ReviewSettingsPage()),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.purple,
+                  padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  textStyle: TextStyle(fontSize: 14),
+                ),
+                child: Text('回顾'),
+              ),
+              SizedBox(width: 16),
+              // 原有的信息文本
+              Text(
+                '缩放: ${_manager.zoomLevel.toStringAsFixed(1)}x  |  事件数: ${_manager.events.length}  |  可见: ${_manager.getVisibleEvents().length}',
+                style: TextStyle(
+                  color: Colors.grey[600],
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
           ),
         );
       },
@@ -1015,12 +1852,39 @@ class TimelinePainter extends CustomPainter {
   final Function(SpaxisEvent) onEventTap;
   final int trackCount;
 
+  final Map<String, ui.Image> _imageCache = {};
+  final Map<String, bool> _loadingImages = {};
+
   TimelinePainter({
     required this.manager,
     required this.isEditMode,
     required this.onEventTap,
     this.trackCount = 1,
   });
+
+  Future<ui.Image?> _loadImage(String path) async {
+    if (_imageCache.containsKey(path)) {
+      return _imageCache[path];
+    }
+    if (_loadingImages.containsKey(path)) {
+      return null; // 防止重复加载
+    }
+
+    _loadingImages[path] = true;
+    try {
+      final data = await rootBundle.load(path);
+      final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
+      final frameInfo = await codec.getNextFrame();
+      final image = frameInfo.image;
+      _imageCache[path] = image;
+      return image;
+    } catch (e) {
+      print('Failed to load image: $e');
+      return null;
+    } finally {
+      _loadingImages.remove(path);
+    }
+  }
 
   /// 为事件分配轨道，避免重叠，返回事件ID到轨道号的映射
   /// 分配算法：
@@ -1152,8 +2016,8 @@ class TimelinePainter extends CustomPainter {
 
     final textPainter = TextPainter(
       text: TextSpan(text: contextInfo, style: contextStyle),
-      textDirection: TextDirection.ltr,
-      textAlign: TextAlign.left,
+  textDirection: TextDirection.ltr, // 确保使用枚举值
+  textAlign: TextAlign.left,
     );
 
     textPainter.layout();
@@ -1602,11 +2466,13 @@ class TimelinePainter extends CustomPainter {
       final rrect =
           RRect.fromRectAndRadius(rect, Radius.circular(cornerRadius));
       final shadowPaint = Paint()
-        ..color = Colors.black.withOpacity(0.1 * alpha)
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 2);
-      canvas.drawRRect(rrect.shift(Offset(2, 2)), shadowPaint);
-      canvas.drawRRect(rrect, paint);
-      canvas.drawRRect(rrect, strokePaint);
+      ..color = Colors.black.withOpacity(0.1 * alpha)
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, 2);
+    canvas.drawRRect(rrect.shift(Offset(2, 2)), shadowPaint);
+
+    canvas.drawRRect(rrect, paint);
+
+    canvas.drawRRect(rrect, strokePaint);
       // 动态显示事件标题和描述
       final minWidthForText = 30;
       if (rect.width > minWidthForText) {
@@ -1744,6 +2610,8 @@ class TimelinePainter extends CustomPainter {
   bool shouldRepaint(TimelinePainter oldDelegate) {
     return true;
   }
+
+
 }
 
 // 小圆形缩放按钮组件
@@ -1803,17 +2671,18 @@ class _EventEditDialogState extends State<EventEditDialog> {
   DateTime? _endTime;
   Color _selectedColor = Colors.blue;
   bool _isPointEvent = false; // 默认时间段
+  String? _backgroundImagePath; // 新增背景图片路径变量
 
   @override
   void initState() {
     super.initState();
     _titleController = TextEditingController(text: widget.event?.title ?? '');
-    _descriptionController =
-        TextEditingController(text: widget.event?.description ?? '');
+    _descriptionController = TextEditingController(text: widget.event?.description ?? '');
     _startTime = widget.event?.startTime ?? widget.initialTime;
     _endTime = widget.event?.endTime ?? _startTime.add(Duration(days: 1)); // 默认1天
     _selectedColor = widget.event?.color ?? Colors.blue;
     _isPointEvent = widget.event?.endTime == null;
+    _backgroundImagePath = widget.event?.backgroundImagePath; // 初始化背景图片路径
   }
 
   @override
@@ -1828,11 +2697,14 @@ class _EventEditDialogState extends State<EventEditDialog> {
               controller: _titleController,
               decoration: InputDecoration(labelText: '事件标题'),
             ),
+            // 添加背景图片按钮
             SizedBox(height: 16),
             TextField(
               controller: _descriptionController,
               decoration: InputDecoration(labelText: '描述'),
-              maxLines: 3,
+              minLines: 3,
+              maxLines: null,
+              keyboardType: TextInputType.multiline,
             ),
             SizedBox(height: 16),
             Row(
@@ -1922,6 +2794,26 @@ class _EventEditDialogState extends State<EventEditDialog> {
                 );
               }).toList(),
             ),
+            if (_backgroundImagePath != null) ...[
+              SizedBox(height: 16),
+              Container(
+                height: 120,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.grey),
+                  image: DecorationImage(
+                    image: FileImage(File(_backgroundImagePath!)),
+                    fit: BoxFit.cover,
+                  ),
+                ),
+              ),
+            ],
+            SizedBox(height: 16),
+            ElevatedButton.icon(
+              onPressed: _pickBackgroundImage,
+              icon: Icon(Icons.image),
+              label: Text('设置背景图片'),
+            ),
           ],
         ),
       ),
@@ -1961,6 +2853,8 @@ class _EventEditDialogState extends State<EventEditDialog> {
       endTime: _isPointEvent ? null : _endTime,
       description: _descriptionController.text.trim(),
       color: _selectedColor,
+      backgroundImagePath: _backgroundImagePath, // 保存背景图片路径
+      backgroundMusicPath: null,
     );
 
     if (widget.event == null) {
@@ -1971,6 +2865,30 @@ class _EventEditDialogState extends State<EventEditDialog> {
 
     Navigator.of(context).pop();
   }
+
+  // 实现图片选择方法
+  Future<void> _pickBackgroundImage() async {
+    try {
+      final pickedFile = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 80,
+      );
+
+      if (pickedFile != null) {
+        setState(() {
+          _backgroundImagePath = pickedFile.path;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('背景图片已选择')),
+        );
+      }
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('图片选择失败: ${e.toString()}'), backgroundColor: Colors.red),
+      );
+    }
+  }
+
 }
 
 class EventDetailsDialog extends StatelessWidget {
