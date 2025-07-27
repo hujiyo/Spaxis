@@ -1,87 +1,83 @@
 import 'package:flutter/material.dart';
-import 'main.dart'; // 导入必要的依赖
+import 'main.dart';
 
 class TimelinePainter extends CustomPainter {
-  final List<EventLine> eventLines;
+  final List<SpaxisEvent> events;
   final double offsetX;
-  // ... 其他属性 ...
+  final Animation<double>? animation;
 
   TimelinePainter({
-    required this.eventLines,
+    required this.events,
     required this.offsetX,
-    // ... 其他参数 ...
+    this.animation,
   }) : super(repaint: animation);
 
-  // ... 保留原有的绘制方法 ...
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (events.isEmpty) return;
 
-  // 优化后的 maxTime/minTime 计算
-  // 修复前
-  final double eventX = _calculateEventX(event.time).add(padding.left);
-  
-  // 修复后
-  final double eventX = _calculateEventX(event.time) + padding.left;
-  // 使用扩展方法简化
-  double _calculateMaxTime() {
-    if (eventLines.isEmpty) return 0.0;
-    double maxTime = 0.0;
-    for (final line in eventLines) {
-      if (line.events.isNotEmpty && line.events.last.time > maxTime) {
-        maxTime = line.events.last.time;
-      }
+    final paint = Paint()
+      ..color = Colors.blue
+      ..strokeWidth = 2.0
+      ..style = PaintingStyle.stroke;
+
+    final textPainter = TextPainter(
+      textDirection: TextDirection.ltr,
+    );
+
+    for (final event in events) {
+      final eventX = _calculateEventX(event.startTime.millisecondsSinceEpoch.toDouble(), size.width);
+      
+      // 绘制事件点
+      canvas.drawCircle(
+        Offset(eventX, size.height / 2),
+        5.0,
+        paint,
+      );
+
+      // 绘制事件标题
+      textPainter.text = TextSpan(
+        text: event.title,
+        style: const TextStyle(
+          color: Colors.black,
+          fontSize: 12,
+        ),
+      );
+      textPainter.layout();
+      textPainter.paint(
+        canvas,
+        Offset(eventX - textPainter.width / 2, size.height / 2 + 10),
+      );
     }
-    return maxTime;
+  }
+
+  @override
+  bool shouldRepaint(TimelinePainter oldDelegate) {
+    return oldDelegate.offsetX != offsetX || 
+           oldDelegate.events != events ||
+           oldDelegate.animation != animation;
+  }
+
+  double _calculateEventX(double time, double canvasWidth) {
+    if (events.isEmpty) return 0.0;
+    
+    final minTime = _calculateMinTime();
+    final maxTime = _calculateMaxTime();
+    final timeRange = maxTime - minTime;
+    
+    if (timeRange == 0) return canvasWidth / 2;
+    
+    final normalizedTime = (time - minTime) / timeRange;
+    return normalizedTime * canvasWidth + offsetX;
+  }
+
+  double _calculateMaxTime() {
+    if (events.isEmpty) return 0.0;
+    return events.map((e) => e.startTime.millisecondsSinceEpoch.toDouble()).reduce((a, b) => a > b ? a : b);
   }
 
   double _calculateMinTime() {
-    if (eventLines.isEmpty) return double.infinity;
-    double minTime = double.infinity;
-    for (final line in eventLines) {
-      if (line.events.isNotEmpty && line.events.first.time < minTime) {
-        minTime = line.events.first.time;
-      }
-    }
-    return minTime;
-  }
-}
-class TimelinePainter extends CustomPainter {
-  final List<EventLine> eventLines;
-  final double offsetX;
-  // ... 其他属性 ...
-
-  TimelinePainter({
-    required this.eventLines,
-    required this.offsetX,
-    // ... 其他参数 ...
-  }) : super(repaint: animation);
-
-  // ... 保留原有的绘制方法 ...
-
-  // 优化后的 maxTime/minTime 计算
-  // 修复前
-  final double eventX = _calculateEventX(event.time).add(padding.left);
-  
-  // 修复后
-  final double eventX = _calculateEventX(event.time) + padding.left;
-  // 使用扩展方法简化
-  double _calculateMaxTime() {
-    if (eventLines.isEmpty) return 0.0;
-    double maxTime = 0.0;
-    for (final line in eventLines) {
-      if (line.events.isNotEmpty && line.events.last.time > maxTime) {
-        maxTime = line.events.last.time;
-      }
-    }
-    return maxTime;
-  }
-
-  double _calculateMinTime() {
-    if (eventLines.isEmpty) return double.infinity;
-    double minTime = double.infinity;
-    for (final line in eventLines) {
-      if (line.events.isNotEmpty && line.events.first.time < minTime) {
-        minTime = line.events.first.time;
-      }
-    }
-    return minTime;
+    if (events.isEmpty) return 0.0;
+    return events.map((e) => e.startTime.millisecondsSinceEpoch.toDouble()).reduce((a, b) => a < b ? a : b);
   }
 }

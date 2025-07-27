@@ -1,96 +1,16 @@
 import 'dart:convert';
-import 'package:provider/provider.dart';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 import 'package:flutter/services.dart';
-
+import 'package:provider/provider.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:intl/intl.dart';
-import 'package:collection/collection.dart';
 
-// 文本解析工具类
-class TextParser {
-  // 支持的日期格式
-  static final List<DateFormat> dateFormats = [
-    DateFormat('yyyy-MM-dd'),
-    DateFormat('yyyy/MM/dd'),
-    DateFormat('MM-dd-yyyy'),
-    DateFormat('dd/MM/yyyy'),
-    DateFormat('yyyy年MM月dd日'),
-    DateFormat('MM月dd日'),
-    DateFormat('yyyy-MM'),
-    DateFormat('yyyy年MM月'),
-  ];
-
-  // 解析文本提取事件
-  static List<SpaxisEvent> parseText(String text) {
-    final events = <SpaxisEvent>[];
-    final lines = text.split(RegExp(r'[\n。；;！!?？]')).where((l) => l.trim().isNotEmpty);
-    
-    for (final line in lines) {
-      final trimmedLine = line.trim();
-      if (trimmedLine.isEmpty) continue;
-      
-      // 提取日期
-      DateTime? startTime;
-      DateTime? endTime;
-      String content = trimmedLine;
-      
-      // 尝试匹配各种日期格式
-      for (final format in dateFormats) {
-        try {
-          // 查找日期字符串
-          final match = RegExp(format.pattern).firstMatch(trimmedLine);
-          if (match != null) {
-            final matchedText = match.group(0)!; // 非空断言
-              if (matchedText.isNotEmpty) { // 修正缩进并添加空字符串检查
-                startTime = format.parse(matchedText);
-                endTime = startTime.add(Duration(days: 1));
-                content = trimmedLine.replaceAll(matchedText, '').trim();
-                break;
-              }
-          }
-        } catch (_) {
-          continue;
-        }
-      }
-      
-      // 如果没有找到明确日期，使用当前日期
-      startTime ??= DateTime.now();
-      endTime ??= startTime.add(Duration(days: 1));
-      
-      // 生成标题（取前15个字或根据关键词）
-      final title = content.length > 15 ? content.substring(0, 15) + '...' : content;
-      
-      // 创建事件对象
-      events.add(SpaxisEvent(
-        id: UniqueKey().toString(),
-        title: title,
-        startTime: startTime,
-        endTime: endTime,
-        description: content,
-        color: _getRandomColor(),
-      ));
-    }
-    
-    return events;
-  }
-  
-  // 生成随机颜色用于事件区分
-  static Color _getRandomColor() {
-    final colors = [
-      Colors.blue, Colors.green, Colors.orange, Colors.purple,
-      Colors.red, Colors.teal, Colors.indigo, Colors.amber
-    ];
-    return colors[math.Random().nextInt(colors.length)];
-  }
-}
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -100,129 +20,62 @@ void main() async {
 }
 
 class ReviewSettingsPage extends StatefulWidget {
+  final SpaxisManager manager;
 
-  const ReviewSettingsPage({super.key});
+  const ReviewSettingsPage({super.key, required this.manager});
 
   @override
-  _ReviewSettingsPageState createState() => _ReviewSettingsPageState();
+  ReviewSettingsPageState createState() => ReviewSettingsPageState();
 }
 
-class _ReviewSettingsPageState extends State<ReviewSettingsPage> {
+class ReviewSettingsPageState extends State<ReviewSettingsPage> {
   late List<SpaxisEvent> _events;
   final List<String> _musicOptions = ['无音乐', '背景音乐1', '背景音乐2', '背景音乐3', '背景音乐4', '背景音乐5'];
   // 存储每个事件的音乐选择，键为事件ID，值为音乐名称
-  Map<String, String> _eventMusicSelections = {};
+  final Map<String, String> _eventMusicSelections = {};
   // 存储每个事件的音乐启用状态
-  Map<String, bool> _eventMusicEnabled = {};
+  final Map<String, bool> _eventMusicEnabled = {};
 
   @override
   void initState() {
     super.initState();
-    final spaxisManager = Provider.of<SpaxisManager>(context, listen: false);
-    _events = List.from(spaxisManager.events);
+    _events = List.from(widget.manager.events);
     // 初始化每个事件的音乐设置
-    _events.forEach((event) {
+    for (final event in _events) {
       _eventMusicSelections[event.id] = '无音乐';
       _eventMusicEnabled[event.id] = true;
-    });
+    }
   }
 
-  // 事件确认对话框
-  void _showEventsConfirmationDialogV2(BuildContext context, List<SpaxisEvent> events) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog( // 确保仅包含 context 和 builder 两个命名参数
-      title: Text('确认事件信息'),
-      content: Container(
-        width: double.maxFinite,
-        child: SingleChildScrollView(
-          child: Column(
-            children: events.map((event) {
-              return Card(
-                margin: EdgeInsets.symmetric(vertical: 8),
-                child: Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('标题: ${event.title}'),
-                      Text('时间: ${DateFormat.yMd().add_jm().format(event.startTime)}'),
-                      TextField(
-                        decoration: InputDecoration(labelText: '描述'),
-                        onChanged: (value) => event.description = value,
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text('取消'),
-        ),
-        TextButton(
-          onPressed: () {
-            final spaxisManager = Provider.of<SpaxisManager>(context, listen: false);
-            events.forEach((event) => spaxisManager.addEvent(event));
-            Navigator.pop(context);
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('成功添加 ${events.length} 个事件')),
-            );
-          },
-          child: Text('确认添加'),
-        )
-      ],
-    ),
-    );
-  }
-  }  
 
-  // 添加事件确认对话框实现
-  void _showEventsConfirmationDialog(BuildContext context, List<SpaxisEvent> events) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('确认事件信息'),
-        content: Container(
-          width: double.maxFinite,
-          child: SingleChildScrollView(
-            child: Column(
-              children: events.map((event) {
-                return Card(
-                  margin: EdgeInsets.symmetric(vertical: 8),
-                  child: Padding(
-                    padding: EdgeInsets.all(12),
-                    child: Text(event.title),
-                  ),
-                );
-              }).toList(),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: Text('取消')),
-          TextButton(onPressed: () {}, child: Text('确认')),
-        ],
-      ),
-    );
-  }
+
+
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text('回顾设置')),
+      appBar: AppBar(title: const Text('回顾设置')),
       body: Padding(
         padding: EdgeInsets.all(16.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children:[
-            Text('事件顺序设置', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            const Text('事件顺序设置', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
             Expanded(
-              child: ReorderableListView(
+              child: _events.isEmpty 
+                ? Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.event_busy, size: 64, color: Colors.grey),
+                        SizedBox(height: 16),
+                        Text('暂无事件', style: TextStyle(fontSize: 18, color: Colors.grey)),
+                        SizedBox(height: 8),
+                        Text('请先添加一些事件', style: TextStyle(fontSize: 14, color: Colors.grey[600])),
+                      ],
+                    ),
+                  )
+                : ReorderableListView(
                 children: _events.map((event) => ListTile(
                   key: Key(event.id),
                   title: Text(event.title),
@@ -241,8 +94,8 @@ class _ReviewSettingsPageState extends State<ReviewSettingsPage> {
                             }),
                             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
-                          Text('音乐:', style: TextStyle(fontSize: 14)),
-                          SizedBox(width: 8),
+                          const Text('音乐:', style: TextStyle(fontSize: 14)),
+                          const SizedBox(width: 8),
                           Expanded(
                             child: DropdownButton<String>(
                               value: _eventMusicSelections[event.id],
@@ -256,7 +109,7 @@ class _ReviewSettingsPageState extends State<ReviewSettingsPage> {
                                     })
                                   : null,
                               isExpanded: true,
-                              underline: SizedBox(),
+                              underline: const SizedBox(),
                               style: TextStyle(fontSize: 14, color: Colors.black87),
                             ),
                           ),
@@ -279,7 +132,7 @@ class _ReviewSettingsPageState extends State<ReviewSettingsPage> {
         ),
       ),
       floatingActionButton: FloatingActionButton(
-        child: Icon(Icons.play_arrow),
+        child: const Icon(Icons.play_arrow),
         onPressed: () {
           // 这里将实现播放回顾功能
           Navigator.push(
@@ -579,13 +432,16 @@ class _ReviewPlayerPageState extends State<ReviewPlayerPage> {
 class SpaxisApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: '命迹',
-      theme: ThemeData(
-        primarySwatch: Colors.blue,
-        visualDensity: VisualDensity.adaptivePlatformDensity,
+    return ChangeNotifierProvider(
+      create: (context) => SpaxisManager(),
+      child: MaterialApp(
+        title: '命迹',
+        theme: ThemeData(
+          primarySwatch: Colors.blue,
+          visualDensity: VisualDensity.adaptivePlatformDensity,
+        ),
+        home: SpaxisHomePage(),
       ),
-      home: SpaxisHomePage(),
     );
   }
 
@@ -638,7 +494,7 @@ class SpaxisEvent {
 
   factory SpaxisEvent.fromJson(Map<String, dynamic> json) {
     return SpaxisEvent(
-      id: json['id'],
+      id: json['id'] as String,
       title: json['title']!,
       startTime: DateTime.parse(json['start_time']),
       endTime:
@@ -654,13 +510,106 @@ class SpaxisEvent {
   }
 }
 
+// 文本解析工具类
+class TextParser {
+  // 支持的日期格式
+  static final List<DateFormat> dateFormats = [
+    DateFormat('yyyy-MM-dd'),
+    DateFormat('yyyy/MM/dd'),
+    DateFormat('MM-dd-yyyy'),
+    DateFormat('dd/MM/yyyy'),
+    DateFormat('yyyy年MM月dd日'),
+    DateFormat('MM月dd日'),
+    DateFormat('yyyy-MM'),
+    DateFormat('yyyy年MM月'),
+  ];
+
+  // 解析文本提取事件
+  static List<SpaxisEvent> parseText(String text) {
+    final events = <SpaxisEvent>[];
+    final lines = text.split(RegExp(r'[\n。；;！!?？]')).where((l) => l.trim().isNotEmpty);
+    
+    for (final line in lines) {
+      final trimmedLine = line.trim();
+      if (trimmedLine.isEmpty) continue;
+      
+      // 提取日期
+      DateTime? startTime;
+      DateTime? endTime;
+      String content = trimmedLine;
+      
+      // 尝试匹配各种日期格式
+      for (final format in dateFormats) {
+        try {
+          // 查找日期字符串
+          final pattern = format.pattern;
+          if (pattern != null) {
+            // 转义特殊字符，创建正确的正则表达式
+            final escapedPattern = pattern
+                .replaceAll('yyyy', r'\d{4}')
+                .replaceAll('MM', r'\d{2}')
+                .replaceAll('dd', r'\d{2}')
+                .replaceAll('年', '年')
+                .replaceAll('月', '月')
+                .replaceAll('日', '日')
+                .replaceAll('-', r'\-')
+                .replaceAll('/', r'\/');
+            
+            final match = RegExp(escapedPattern).firstMatch(trimmedLine);
+            if (match != null) {
+              final matchedText = match.group(0);
+              if (matchedText != null && matchedText.isNotEmpty) {
+                startTime = format.parse(matchedText);
+                endTime = startTime.add(Duration(days: 1));
+                content = trimmedLine.replaceAll(matchedText, '').trim();
+                break;
+              }
+            }
+          }
+        } catch (e) {
+          continue;
+        }
+      }
+      
+      // 如果没有找到明确日期，使用当前日期
+      startTime ??= DateTime.now();
+      endTime ??= startTime.add(Duration(days: 1));
+      
+      // 生成标题（取前15个字或根据关键词）
+      final title = content.length > 15 ? content.substring(0, 15) + '...' : content;
+      
+      // 创建事件对象
+      final event = SpaxisEvent(
+        id: UniqueKey().toString(),
+        title: title,
+        startTime: startTime,
+        endTime: endTime,
+        description: content,
+        color: _getRandomColor(),
+      );
+      events.add(event);
+    }
+    
+    return events;
+  }
+  
+  // 生成随机颜色用于事件区分
+  static Color _getRandomColor() {
+    final colors = [
+      Colors.blue, Colors.green, Colors.orange, Colors.purple,
+      Colors.red, Colors.teal, Colors.indigo, Colors.amber
+    ];
+    return colors[math.Random().nextInt(colors.length)];
+  }
+}
+
 class SpaxisManager extends ChangeNotifier {
   List<SpaxisEvent> _events = [];
   DateTime _viewportStart = DateTime.now().subtract(Duration(days: 365));
   DateTime _viewportEnd = DateTime.now().add(Duration(days: 365));
   double _zoomLevel = 1.0;
   SpaxisEvent? _selectedEvent;
-  String _timelineName = "我的事件线"; // 只保留这一个声明
+  String _timelineName = "我的事件线";
 
   int _trackCount = 1;
   int get trackCount => _trackCount;
@@ -710,6 +659,19 @@ class SpaxisManager extends ChangeNotifier {
     _events.removeWhere((e) => e.id == eventId);
     _saveToFile();
     notifyListeners();
+  }
+
+  // 清空所有事件
+  void clearAllEvents() {
+    _events.clear();
+    _saveToFile();
+    notifyListeners();
+  }
+
+  // 重置为示例数据
+  void resetToSampleData() {
+    _createSampleData();
+    _saveToFile();
   }
 
   void setViewport(DateTime start, DateTime end) {
@@ -770,7 +732,6 @@ class SpaxisManager extends ChangeNotifier {
       }
     } catch (e) {
       // 如果时间计算出错，重置到合理范围
-      print('平移时间计算错误: $e');
       _resetToSafeRange();
     }
   }
@@ -810,7 +771,6 @@ class SpaxisManager extends ChangeNotifier {
         _saveToFile(); // 立即保存
       }
     } catch (e) {
-      print('缩放时间计算错误: $e');
       _resetToSafeRange();
     }
   }
@@ -942,7 +902,7 @@ class SpaxisManager extends ChangeNotifier {
         final json = jsonDecode(contents);
         
         _events = (json['events'] as List)
-            .map((e) => SpaxisEvent.fromJson(e))
+            .map((e) => SpaxisEvent.fromJson(e as Map<String, dynamic>))
             .toList();
         
         if (json.containsKey('viewportStart')) {
@@ -964,7 +924,6 @@ class SpaxisManager extends ChangeNotifier {
         _createSampleData();
       }
     } catch (e) {
-      print('加载文件失败: $e');
       _createSampleData();
     }
   }
@@ -1104,7 +1063,7 @@ class _SpaxisHomePageState extends State<SpaxisHomePage> {
                 
                 // 显示事件确认对话框
                 if (events.isNotEmpty) {
-                  _showEventsConfirmationDialog(context, events);
+                  _showEventsConfirmationDialog(context, events, _manager);
                 }
               }
             },
@@ -1116,7 +1075,7 @@ class _SpaxisHomePageState extends State<SpaxisHomePage> {
   }
 
   // 添加事件确认对话框实现
-  void _showEventsConfirmationDialog(BuildContext context, List<SpaxisEvent> events) {
+  void _showEventsConfirmationDialog(BuildContext context, List<SpaxisEvent> events, SpaxisManager manager) {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
@@ -1161,7 +1120,9 @@ class _SpaxisHomePageState extends State<SpaxisHomePage> {
                             SizedBox(width: 8),
                             Expanded(
                               child: TextFormField(
-                                initialValue: DateFormat('yyyy-MM-dd').format(event.endTime!),
+                                initialValue: event.endTime != null 
+                                    ? DateFormat('yyyy-MM-dd').format(event.endTime!)
+                                    : DateFormat('yyyy-MM-dd').format(event.startTime.add(Duration(days: 1))),
                                 decoration: InputDecoration(
                                   labelText: '结束时间',
                                   border: OutlineInputBorder(),
@@ -1192,7 +1153,7 @@ class _SpaxisHomePageState extends State<SpaxisHomePage> {
               }).toList(),
             ),
           ),
-        ],
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -1200,9 +1161,26 @@ class _SpaxisHomePageState extends State<SpaxisHomePage> {
           ),
           TextButton(
             onPressed: () {
-              final spaxisManager = Provider.of<SpaxisManager>(context, listen: false);
               // 添加所有事件到时间线
-              events.forEach((event) => spaxisManager.addEvent(event));
+              events.forEach((event) {
+                manager.addEvent(event);
+              });
+              
+              // 调整视口以显示新添加的事件
+              if (events.isNotEmpty) {
+                final earliestEvent = events.reduce((a, b) => a.startTime.isBefore(b.startTime) ? a : b);
+                final latestEvent = events.reduce((a, b) => a.startTime.isAfter(b.startTime) ? a : b);
+                
+                // 设置视口范围，包含所有新事件，并留出一些边距
+                final viewportStart = earliestEvent.startTime.subtract(Duration(days: 30));
+                final viewportEnd = latestEvent.startTime.add(Duration(days: 30));
+                
+                manager.setViewport(viewportStart, viewportEnd);
+                
+                // 调整缩放级别以确保事件可见
+                manager.setZoomLevel(1.0);
+              }
+              
               Navigator.pop(context);
               
               // 显示成功提示
@@ -1267,7 +1245,7 @@ class _SpaxisHomePageState extends State<SpaxisHomePage> {
                               final start = now.subtract(Duration(hours: 3));
                               final end = now.add(Duration(hours: 3));
                               _manager.setViewport(start, end);
-                              // 设置缩放级别为“时级”
+                              // 设置缩放级别为"时级"
                               // 查找时级缩放区间
                               final hourConfig = TimeUnitConfig.configs.firstWhere((c) => c.unit == TimeUnit.hour);
                               _manager.setZoomLevel((hourConfig.minZoomLevel + hourConfig.maxZoomLevel) / 2);
@@ -1395,7 +1373,7 @@ class _SpaxisHomePageState extends State<SpaxisHomePage> {
               ElevatedButton(
                 onPressed: () => Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (context) => ReviewSettingsPage()),
+                  MaterialPageRoute(builder: (context) => ReviewSettingsPage(manager: _manager)),
                 ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.purple,
@@ -1464,6 +1442,8 @@ class _SpaxisHomePageState extends State<SpaxisHomePage> {
       ),
     );
   }
+
+
 
   void _showContextMenu(Offset position) {
     final renderBox = context.findRenderObject() as RenderBox;
@@ -1852,39 +1832,12 @@ class TimelinePainter extends CustomPainter {
   final Function(SpaxisEvent) onEventTap;
   final int trackCount;
 
-  final Map<String, ui.Image> _imageCache = {};
-  final Map<String, bool> _loadingImages = {};
-
   TimelinePainter({
     required this.manager,
     required this.isEditMode,
     required this.onEventTap,
     this.trackCount = 1,
   });
-
-  Future<ui.Image?> _loadImage(String path) async {
-    if (_imageCache.containsKey(path)) {
-      return _imageCache[path];
-    }
-    if (_loadingImages.containsKey(path)) {
-      return null; // 防止重复加载
-    }
-
-    _loadingImages[path] = true;
-    try {
-      final data = await rootBundle.load(path);
-      final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
-      final frameInfo = await codec.getNextFrame();
-      final image = frameInfo.image;
-      _imageCache[path] = image;
-      return image;
-    } catch (e) {
-      print('Failed to load image: $e');
-      return null;
-    } finally {
-      _loadingImages.remove(path);
-    }
-  }
 
   /// 为事件分配轨道，避免重叠，返回事件ID到轨道号的映射
   /// 分配算法：
@@ -2016,8 +1969,8 @@ class TimelinePainter extends CustomPainter {
 
     final textPainter = TextPainter(
       text: TextSpan(text: contextInfo, style: contextStyle),
-  textDirection: TextDirection.ltr, // 确保使用枚举值
-  textAlign: TextAlign.left,
+      textDirection: ui.TextDirection.ltr,
+      textAlign: TextAlign.left,
     );
 
     textPainter.layout();
@@ -2177,7 +2130,7 @@ class TimelinePainter extends CustomPainter {
         final label = _formatSimplifiedTimeLabel(current, unit);
         final textPainter = TextPainter(
           text: TextSpan(text: label, style: textStyle),
-          textDirection: TextDirection.ltr,
+          textDirection: ui.TextDirection.ltr,
         );
         textPainter.layout();
 
@@ -2419,7 +2372,7 @@ class TimelinePainter extends CustomPainter {
       );
       final textPainter = TextPainter(
         text: TextSpan(text: event.title, style: textStyle),
-        textDirection: TextDirection.ltr,
+        textDirection: ui.TextDirection.ltr,
         maxLines: 1,
       );
       textPainter.layout(maxWidth: diameter * 3);
@@ -2491,7 +2444,7 @@ class TimelinePainter extends CustomPainter {
         if (rect.width > 50 && alpha > 0.4) {
           final textPainter = TextPainter(
             text: TextSpan(text: event.title, style: textStyle),
-            textDirection: TextDirection.ltr,
+            textDirection: ui.TextDirection.ltr,
             maxLines: 1,
             ellipsis: '...',
           );
@@ -2530,7 +2483,7 @@ class TimelinePainter extends CustomPainter {
     );
     final detailPainter = TextPainter(
       text: TextSpan(text: event.description, style: detailStyle),
-      textDirection: TextDirection.ltr,
+      textDirection: ui.TextDirection.ltr,
       maxLines: 2,
       ellipsis: '...',
     );
@@ -2579,7 +2532,7 @@ class TimelinePainter extends CustomPainter {
 
       final textPainter = TextPainter(
         text: TextSpan(text: '现在', style: textStyle),
-        textDirection: TextDirection.ltr,
+        textDirection: ui.TextDirection.ltr,
       );
       textPainter.layout();
 
