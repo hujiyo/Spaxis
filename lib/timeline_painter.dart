@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'dart:math' as math;
 import 'main.dart';
 
+//图像绘制模块相对独立，所以直接从main.dart中分离以减小main.dart的复杂度
 class TimelinePainter extends CustomPainter {
   final SpaxisManager manager;
   final bool isEditMode;
@@ -490,36 +491,7 @@ class TimelinePainter extends CustomPainter {
     }
   }
 
-  // 新增：统一的事件透明度计算
-  double _calculateEventAlpha(SpaxisEvent event, Size size) {
-    final startX = manager.timeToX(event.startTime, size.width);
-    final endX = event.endTime != null
-        ? manager.timeToX(event.endTime!, size.width)
-        : startX + math.max(20, 80 * manager.zoomLevel);
-    final width = (endX - startX).abs();
-    final ratio = width / size.width;
-    const minRatio = 0.2;
-    const maxRatio = 1.0;
-    const centerRatio = 1.0 / 3.0;
-    const minAlpha = 0.7;
-    const maxAlpha = 1.0;
-    double alpha;
-    if (ratio < minRatio) {
-      // 区间左侧骤降，线性外推，斜率大
-      alpha = minAlpha - (minRatio - ratio) * 3.0; // 0.2外每减少0.01，alpha降0.04
-    } else if (ratio > maxRatio) {
-      // 区间右侧骤降，线性外推，斜率大
-      alpha = minAlpha - (ratio - maxRatio) * 2.5;
-    } else if (ratio < centerRatio) {
-      // 左半区间线性递增
-      alpha = minAlpha + (maxAlpha - minAlpha) * (ratio - minRatio) / (centerRatio - minRatio);
-    } else {
-      // 右半区间线性递减
-      alpha = maxAlpha - (maxAlpha - minAlpha) * (ratio - centerRatio) / (maxRatio - centerRatio);
-    }
-    if (alpha < 0.01) return 0.0;
-    return alpha.clamp(0.0, 1.0);
-  }
+
 
   // 新增：绘制时间点事件为圆点
   void _drawPointEvent(Canvas canvas, Size size, SpaxisEvent event) {

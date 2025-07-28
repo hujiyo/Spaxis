@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -444,13 +443,25 @@ class _ReviewPlayerPageState extends State<ReviewPlayerPage> {
       alignment: Alignment.bottomRight,
       child: Padding(
         padding: EdgeInsets.only(bottom: 40, right: 40),
-        child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            Icon(Icons.play_arrow, color: Colors.white),
-            Switch(
-              value: _autoPlay,
-              onChanged: (value) => setState(() => _autoPlay = value),
-              activeColor: Colors.blue,
+            if (_totalDuration.inSeconds > 0)
+              Text(
+                '${_currentPosition.inSeconds}/${_totalDuration.inSeconds}s',
+                style: TextStyle(color: Colors.white, fontSize: 12),
+              ),
+            SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(_isPlaying ? Icons.pause : Icons.play_arrow, color: Colors.white),
+                Switch(
+                  value: _autoPlay,
+                  onChanged: (value) => setState(() => _autoPlay = value),
+                  activeColor: Colors.blue,
+                ),
+              ],
             ),
           ],
         ),
@@ -1731,7 +1742,7 @@ class _TimelineCanvasState extends State<TimelineCanvas> with SingleTickerProvid
         // 时间点事件，判定圆点
         final x = widget.manager.timeToX(event.startTime, size.width);
         final centerY = size.height / 2;
-        final distanceFromAxis = 60.0;
+        const distanceFromAxis = 60.0;
         final dotY = centerY + distanceFromAxis + size.height / 30 / 2 + 2;
         final diameter = size.height / 30;
         final dotRect = Rect.fromCircle(center: Offset(x, dotY), radius: diameter / 2 + 6); // 适当扩大判定
@@ -1743,14 +1754,12 @@ class _TimelineCanvasState extends State<TimelineCanvas> with SingleTickerProvid
     // 选出alpha最大的事件
     if (hitEvents.isNotEmpty) {
       hitEvents.sort((a, b) => b.alpha.compareTo(a.alpha));
-      widget.onEventTap(hitEvents.first!.event);
+      widget.onEventTap(hitEvents.first.event);
       return;
     }
     widget.manager.selectEvent(null);
   }
 }
-
-
 
 // 时间单位配置
 class TimeUnitConfig {
