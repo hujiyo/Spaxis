@@ -558,6 +558,39 @@ class SpaxisEvent {
   }
 }
 
+// 命迹数据模型
+class Destiny {
+  final String id;
+  String name;
+  List<SpaxisEvent> events;
+
+  Destiny({
+    required this.id,
+    required this.name,
+    List<SpaxisEvent>? events,
+  }) : events = events ?? [];
+
+  // 转换为JSON
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'name': name,
+      'events': events.map((event) => event.toJson()).toList(),
+    };
+  }
+
+  // 从JSON创建Destiny
+  factory Destiny.fromJson(Map<String, dynamic> json) {
+    return Destiny(
+      id: json['id'] as String,
+      name: json['name'] as String,
+      events: (json['events'] as List)
+          .map((eventJson) => SpaxisEvent.fromJson(eventJson))
+          .toList(),
+    );
+  }
+}
+
 // 文本解析工具类
 class TextParser {
   // 支持的日期格式
@@ -652,12 +685,12 @@ class TextParser {
 }
 
 class SpaxisManager extends ChangeNotifier {
-  List<SpaxisEvent> _events = [];
+  List<Destiny> _destinies = [];
+  int _selectedDestinyIndex = 0;
   DateTime _viewportStart = DateTime.now().subtract(Duration(days: 365));
   DateTime _viewportEnd = DateTime.now().add(Duration(days: 365));
   double _zoomLevel = 1.0;
   SpaxisEvent? _selectedEvent;
-  String _timelineName = "我的事件线";
 
   int _trackCount = 1;
   int get trackCount => _trackCount;
@@ -668,17 +701,63 @@ class SpaxisManager extends ChangeNotifier {
     }
   }
 
-  // 添加时间线名称的getter和setter
-  String get timelineName => _timelineName;
-  set timelineName(String name) {
-    if (_timelineName != name) {
-      _timelineName = name;
+  // 新增命迹管理方法
+  List<Destiny> get destinies => _destinies;
+  int get selectedDestinyIndex => _selectedDestinyIndex;
+
+  void selectDestiny(int index) {
+    if (index >= 0 && index < _destinies.length) {
+      _selectedDestinyIndex = index;
+      notifyListeners();
+    }
+  }
+
+  void addDestiny(String name) {
+    final newDestiny = Destiny(
+      id: UniqueKey().toString(),
+      name: name,
+      events: [],
+    );
+    _destinies.add(newDestiny);
+    _selectedDestinyIndex = _destinies.length - 1;
+    notifyListeners();
+  }
+
+  void deleteDestiny(int index) {
+    if (index >= 0 && index < _destinies.length) {
+      _destinies.removeAt(index);
+      if (_selectedDestinyIndex >= index) {
+        _selectedDestinyIndex = _selectedDestinyIndex > 0 ? _selectedDestinyIndex - 1 : 0;
+      }
+      if (_destinies.isEmpty) {
+        _createDefaultDestiny();
+      }
       notifyListeners();
       _saveToFile();
     }
   }
 
-  List<SpaxisEvent> get events => _events;
+  // 初始化默认命迹
+  void _createDefaultDestiny() {
+    _destinies.add(Destiny(
+      id: UniqueKey().toString(),
+      name: "默认命迹",
+    ));
+    _selectedDestinyIndex = 0;
+  }
+
+  // 访问当前选中命迹的名称
+  String get timelineName => _destinies.isNotEmpty ? _destinies[_selectedDestinyIndex].name : "我的事件线";
+  set timelineName(String name) {
+    if (_destinies.isNotEmpty && _destinies[_selectedDestinyIndex].name != name) {
+      _destinies[_selectedDestinyIndex].name = name;
+      notifyListeners();
+      _saveToFile();
+    }
+  }
+
+  // 获取当前选中命迹的事件列表
+  List<SpaxisEvent> get events => _destinies.isNotEmpty ? _destinies[_selectedDestinyIndex].events : [];
   DateTime get viewportStart => _viewportStart;
   DateTime get viewportEnd => _viewportEnd;
   double get zoomLevel => _zoomLevel;
@@ -689,37 +768,70 @@ class SpaxisManager extends ChangeNotifier {
       _viewportEnd.difference(_viewportStart).inMilliseconds;
 
   void addEvent(SpaxisEvent event) {
-    _events.add(event);
+    if (_destinies.isEmpty) {
+      _createDefaultDestiny();
+    }
+    _destinies[_selectedDestinyIndex].events.add(event);
     _saveToFile();
     notifyListeners();
   }
 
   void updateEvent(SpaxisEvent event) {
-    final index = _events.indexWhere((e) => e.id == event.id);
+    if (_destinies.isEmpty) return;
+    final index = _destinies[_selectedDestinyIndex].events.indexWhere((e) => e.id == event.id);
     if (index != -1) {
-      _events[index] = event;
+      _destinies[_selectedDestinyIndex].events[index] = event;
       _saveToFile();
       notifyListeners();
     }
   }
 
   void removeEvent(String eventId) {
-    _events.removeWhere((e) => e.id == eventId);
+    if (_destinies.isEmpty) return;
+    _destinies[_selectedDestinyIndex].events.removeWhere((e) => e.id == eventId);
     _saveToFile();
     notifyListeners();
   }
 
   // 清空所有事件
   void clearAllEvents() {
-    _events.clear();
+    if (_destinies.isEmpty) return;
+    _destinies[_selectedDestinyIndex].events.clear();
     _saveToFile();
     notifyListeners();
   }
 
   // 重置为示例数据
   void resetToSampleData() {
-    _createSampleData();
+    if (_destinies.isEmpty) {
+      _createDefaultDestiny();
+    }
+    _destinies[_selectedDestinyIndex].events = _createSampleEvents();
     _saveToFile();
+    notifyListeners();
+  }
+
+  // 添加示例事件创建方法
+  List<SpaxisEvent> _createSampleEvents() {
+    final now = DateTime.now();
+    return [
+      SpaxisEvent(
+        id: '1',
+        title: '初始事件',
+        description: '这是一个示例事件',
+        startTime: now.subtract(Duration(days: 7)),
+        endTime: now,
+        color: Colors.blue,
+      ),
+      SpaxisEvent(
+        id: '2',
+        title: '未来事件',
+        description: '这是一个未来的示例事件',
+        startTime: now.add(Duration(days: 7)),
+        endTime: now.add(Duration(days: 14)),
+        color: Colors.green,
+      ),
+    ];
   }
 
   void setViewport(DateTime start, DateTime end) {
@@ -910,7 +1022,10 @@ class SpaxisManager extends ChangeNotifier {
 
   // 获取在当前缩放级别下应该显示的事件
   List<SpaxisEvent> getVisibleEvents() {
-    return _events
+    if (_destinies.isEmpty || _selectedDestinyIndex < 0 || _selectedDestinyIndex >= _destinies.length) {
+      return [];
+    }
+    return _destinies[_selectedDestinyIndex].events
         .where((event) =>
             (event.endTime == null
                 ? event.startTime
@@ -928,11 +1043,12 @@ class SpaxisManager extends ChangeNotifier {
       final file = File('${directory.path}/spaxis_data.json');
       
       final data = {
-        'events': _events.map((e) => e.toJson()).toList(),
+        'destinies': _destinies.map((d) => d.toJson()).toList(),
+        'selectedDestinyIndex': _selectedDestinyIndex,
         'viewportStart': _viewportStart.toIso8601String(),
         'viewportEnd': _viewportEnd.toIso8601String(),
         'zoomLevel': _zoomLevel,
-        'timelineName': _timelineName, // 保存时间线名称
+        'trackCount': _trackCount,
       };
       await file.writeAsString(jsonEncode(data));
     } catch (e) {
@@ -949,9 +1065,25 @@ class SpaxisManager extends ChangeNotifier {
         final contents = await file.readAsString();
         final json = jsonDecode(contents);
         
-        _events = (json['events'] as List)
-            .map((e) => SpaxisEvent.fromJson(e as Map<String, dynamic>))
-            .toList();
+        if (json.containsKey('destinies')) {
+          _destinies = (json['destinies'] as List)
+              .map((d) => Destiny.fromJson(d as Map<String, dynamic>))
+              .toList();
+        } else {
+          // 兼容旧版本数据格式
+          final events = (json['events'] as List)
+              .map((e) => SpaxisEvent.fromJson(e as Map<String, dynamic>))
+              .toList();
+          _destinies = [
+            Destiny(
+              id: '1',
+              name: json['timelineName'] ?? '我的命迹',
+              events: events,
+            )
+          ];
+        }
+        
+        _selectedDestinyIndex = json['selectedDestinyIndex'] ?? 0;
         
         if (json.containsKey('viewportStart')) {
           _viewportStart = DateTime.parse(json['viewportStart']);
@@ -962,63 +1094,24 @@ class SpaxisManager extends ChangeNotifier {
         if (json.containsKey('zoomLevel')) {
           _zoomLevel = json['zoomLevel'].toDouble();
         }
-        if (json.containsKey('timelineName')) { // 加载时间线名称
-          _timelineName = json['timelineName'] ?? '我的事件线';
+        
+        if (json.containsKey('trackCount')) {
+          _trackCount = json['trackCount'] as int;
         }
         
         notifyListeners();
       } else {
         // 创建示例数据
-        _createSampleData();
+        _createDefaultDestiny();
       }
     } catch (e) {
-      _createSampleData();
+      print('加载文件失败: $e');
+      _createDefaultDestiny();
     }
   }
 
   void _createSampleData() {
-    final now = DateTime.now();
-    _events = [
-      SpaxisEvent(
-        id: '1',
-        title: '学习Flutter',
-        startTime: now.subtract(Duration(days: 30)),
-        endTime: now.add(Duration(days: 30)),
-        description: '深入学习Flutter开发',
-        color: Colors.blue,
-        minZoomLevel: 0.5,
-        backgroundMusicPath: 'assets/music/default.mp3',
-      ),
-      SpaxisEvent(
-        id: '2',
-        title: '生日',
-        startTime: DateTime(now.year, 6, 15),
-        description: '我的生日',
-        color: Colors.pink,
-        minZoomLevel: 2.0,
-        backgroundMusicPath: 'assets/music/default.mp3',
-      ),
-      SpaxisEvent(
-        id: '3',
-        title: '大学四年',
-        startTime: DateTime(2020, 9, 1),
-        endTime: DateTime(2024, 6, 30),
-        description: '大学生涯',
-        color: Colors.green,
-        minZoomLevel: 0.1,
-        backgroundMusicPath: 'assets/music/default.mp3',
-      ),
-      SpaxisEvent(
-        id: '4',
-        title: '今天',
-        startTime: now,
-        description: '今天的标记',
-        color: Colors.red,
-        minZoomLevel: 1.0,
-        backgroundMusicPath: 'assets/music/default.mp3',
-      ),
-    ];
-    notifyListeners();
+    _createDefaultDestiny();
   }
 
 }
@@ -1066,7 +1159,8 @@ class _SpaxisHomePageState extends State<SpaxisHomePage> {
             onPressed: () {
               if (controller.text.trim().isNotEmpty) {
                 setState(() {
-                  _manager.timelineName = controller.text.trim();
+                  // 添加新命迹
+                  _manager.addDestiny(controller.text.trim());
                 });
               }
               Navigator.pop(context);
@@ -1116,6 +1210,94 @@ class _SpaxisHomePageState extends State<SpaxisHomePage> {
               }
             },
             child: Text('解析'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // 添加命迹管理对话框
+  void _showDestinyManagementDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('命迹管理'),
+        content: Container(
+          width: 300, // 设置固定宽度
+          height: 400, // 设置固定高度
+          child: Column(
+            children: [
+              // 移除Expanded，使用固定高度的ListView
+              ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: _manager.destinies.length,
+                  itemBuilder: (context, index) {
+                    final destiny = _manager.destinies[index];
+                    return ListTile(
+                      title: Text(destiny.name),
+                      selected: index == _manager.selectedDestinyIndex,
+                      onTap: () {
+                        setState(() {
+                          _manager.selectDestiny(index);
+                        });
+                        Navigator.pop(context);
+                      },
+                      trailing: IconButton(
+                        icon: Icon(Icons.delete),
+                        onPressed: () {
+                          setState(() {
+                            _manager.deleteDestiny(index);
+                          });
+                        },
+                      ),
+                    );
+                  },
+                ),
+              SizedBox(height: 20),
+              // +号按钮用于新增命迹
+              FloatingActionButton(
+                onPressed: () => _showAddDestinyDialog(context),
+                child: Icon(Icons.add),
+                mini: true,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // 添加新增命迹对话框
+  void _showAddDestinyDialog(BuildContext context) {
+    final TextEditingController controller = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('新增命迹'),
+        content: TextField(
+          controller: controller,
+          decoration: InputDecoration(
+            hintText: '请输入命迹名称',
+          ),
+          autofocus: true,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text('取消'),
+          ),
+          TextButton(
+            onPressed: () {
+              if (controller.text.trim().isNotEmpty) {
+                // 这里将实现创建新命迹的逻辑
+                setState(() {
+                    _manager.addDestiny(controller.text.trim());
+                  });
+                Navigator.pop(context);
+              }
+            },
+            child: Text('创建'),
           ),
         ],
       ),
@@ -1419,20 +1601,25 @@ class _SpaxisHomePageState extends State<SpaxisHomePage> {
             SizedBox(width: 16),
               // 添加回顾按钮
               ElevatedButton(
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (context) => ReviewSettingsPage(manager: _manager)),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.purple,
-                  padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  textStyle: TextStyle(fontSize: 14),
-                ),
-                child: Text('回顾'),
-              ),
-              SizedBox(width: 16),
-              // 原有的信息文本
-              Text(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (context) => ReviewSettingsPage(manager: _manager)),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.purple,
+              padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              textStyle: TextStyle(fontSize: 14),
+            ),
+            child: Text('回顾'),
+          ),
+          SizedBox(width: 16),
+          // 添加命迹管理图标按钮
+          IconButton(
+            icon: Icon(Icons.settings, color: Colors.grey[600]),
+            onPressed: () => _showDestinyManagementDialog(context),
+          ),
+          // 原有的信息文本
+          Text(
                 '缩放: ${_manager.zoomLevel.toStringAsFixed(1)}x  |  事件数: ${_manager.events.length}  |  可见: ${_manager.getVisibleEvents().length}',
                 style: TextStyle(
                   color: Colors.grey[600],
