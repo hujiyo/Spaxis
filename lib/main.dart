@@ -18,6 +18,7 @@ import 'timeline_painter.dart';
  * SpaxisApp (应用入口)
  * ├── SpaxisManager (状态管理)
  * │   ├── SpaxisEvent (数据模型)
+ * │   ├── Destiny (命迹数据模型)
  * │   ├── TimeUnitConfig (时间配置)
  * │   └── 数据持久化
  * ├── SpaxisHomePage (主界面)
@@ -27,19 +28,22 @@ import 'timeline_painter.dart';
  * │   ├── 对话框组件
  * │   │   ├── EventEditDialog
  * │   │   ├── EventDetailsDialog
- * │   │   ├── ReviewSettingsPage
- * │   │   └── ReviewPlayerPage
+ * │   │   ├── ReviewSettingsPage (回顾设置)
+ * │   │   └── ReviewPlayerPage (回顾播放)
+ * │   ├── _ZoomButton (缩放按钮)
  * │   └── 设置页面
  * └── 工具类
  *     ├── TextParser (文本解析)
- *     ├── TimelineUtils (工具函数)
- *     └── TimelineCanvasStateHelper
+ *     ├── TimelineUtils (工具函数) → lib/timeline_painter.dart
+ *     ├── TimelineCanvasStateHelper → lib/timeline_painter.dart
+ *     └── HitEvent (事件命中检测) → lib/timeline_painter.dart
  * 
  * 模块间依赖关系：
  * - SpaxisManager 作为核心状态管理器，被所有UI组件依赖
  * - TimelineCanvas 依赖 SpaxisManager 获取数据和状态
  * - TimelinePainter 依赖 SpaxisManager 进行绘制
  * - 对话框组件通过 SpaxisManager 进行数据操作
+ * - ReviewSettingsPage 和 ReviewPlayerPage 处理回顾功能
  * 
  * 数据流向：
  * 1. 用户交互 → TimelineCanvas 手势处理
@@ -48,7 +52,6 @@ import 'timeline_painter.dart';
  * 4. UI更新 → 用户看到变化
  * 
  * 架构模式：MVC + Provider状态管理
- * ===========================================
  */
 
 
@@ -1109,11 +1112,6 @@ class SpaxisManager extends ChangeNotifier {
       _createDefaultDestiny();
     }
   }
-
-  void _createSampleData() {
-    _createDefaultDestiny();
-  }
-
 }
 
 class SpaxisHomePage extends StatefulWidget {

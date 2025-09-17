@@ -11,7 +11,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  image_picker: ^1.0.4
+  image_picker: ^1.1.2
   # 添加图片选择插件
   
   # 文件操作
@@ -21,10 +21,10 @@ dependencies:
   provider: ^6.0.5
   
   # 权限处理
-  permission_handler: ^10.4.0
+  permission_handler: ^11.3.1
   
   # 音频播放
-  audioplayers: ^4.0.1
+  audioplayers: ^5.2.1
   
   # 日期格式化
   intl: ^0.18.1

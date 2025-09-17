@@ -43,3 +43,126 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Flutter/Dart 环境配置文件
+# 分析选项文件（可能包含个人偏好设置）
+analysis_options_user.yaml
+analysis_options_local.yaml
+
+# Flutter 开发工具配置
+devtools_options_user.yaml
+devtools_options_local.yaml
+
+# IDE 特定配置文件
+.vscode/settings.json
+.vscode/launch.json
+.vscode/tasks.json
+.vscode/extensions.json
+.vscode/*.code-workspace
+
+# Android Studio / IntelliJ 个人设置
+.idea/workspace.xml
+.idea/tasks.xml
+.idea/dictionaries
+.idea/shelf
+.idea/usage.statistics.xml
+.idea/assetWizardSettings.xml
+.idea/gradle.xml
+.idea/libraries
+.idea/runConfigurations.xml
+.idea/compiler.xml
+.idea/misc.xml
+.idea/modules.xml
+.idea/scopes/scope_settings.xml
+.idea/vcs.xml
+.idea/jsLibraryMappings.xml
+.idea/datasources.xml
+.idea/dataSources.ids
+.idea/dataSources.local.xml
+.idea/sqlDataSources.xml
+.idea/dynamic.xml
+.idea/uiDesigner.xml
+.idea/dbnavigator.xml
+
+# Flutter 构建产物
+**/build/
+**/ios/Flutter/Flutter.framework
+**/ios/Flutter/Flutter.podspec
+**/ios/Flutter/Generated.xcconfig
+**/ios/Flutter/ephemeral/
+**/ios/Flutter/App.framework
+**/ios/Flutter/Flutter_Generated.xcconfig
+**/ios/ServiceDefinitions.json
+**/ios/Runner/GeneratedPluginRegistrant.*
+
+# macOS 构建产物
+**/macos/Flutter/ephemeral/
+**/macos/Flutter/GeneratedPluginRegistrant.swift
+**/macos/Flutter/Flutter-Debug.xcconfig
+**/macos/Flutter/Flutter-Release.xcconfig
+**/macos/Flutter/Flutter-Profile.xcconfig
+
+# Windows 构建产物
+**/windows/flutter/ephemeral/
+**/windows/flutter/generated_plugin_registrant.cc
+**/windows/flutter/generated_plugin_registrant.h
+**/windows/flutter/generated_plugins.cmake
+
+# Linux 构建产物
+**/linux/flutter/ephemeral/
+**/linux/flutter/generated_plugin_registrant.cc
+**/linux/flutter/generated_plugin_registrant.h
+**/linux/flutter/generated_plugins.cmake
+
+# Web 构建产物
+**/web/flutter_service_worker.js
+**/web/flutter.js
+**/web/flutter_bootstrap.js
+
+# 测试覆盖率报告
+coverage/
+test/coverage_helper_test.dart
+
+# 依赖锁定文件（可选，根据团队策略决定）
+# pubspec.lock
+
+# 环境变量文件
+.env
+.env.local
+.env.development
+.env.production
+.env.test
+
+# 密钥和证书文件
+*.p12
+*.p8
+*.pem
+*.key
+*.crt
+*.cer
+*.jks
+*.keystore
+key.properties
+google-services.json
+GoogleService-Info.plist
+
+# 临时文件
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+
+# 日志文件
+*.log
+logs/
+flutter_*.log
+
+# 缓存文件
+.cache/
+*.cache
+
+# 个人笔记和文档
+notes.md
+TODO.md
+PERSONAL.md
